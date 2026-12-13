@@ -61,7 +61,12 @@ build.
   (Royal Mail says it is "temporarily blocked" or "experiencing technical
   issues") is *not* bad credentials: it is a plain `RoyalMailApiError` with a
   `retry_after`, so the entry retries instead of asking for the password
-  again. The block starts at 30 minutes and doubles to 4 hours.
+  again. The block starts at 30 minutes and doubles to 4 hours. Akamai may
+  also refuse the login POST itself with 403 when it has flagged the
+  connection (the `_abck` cookie stays unvalidated without JavaScript sensor
+  data); that carries `status_code=403`, and the flow maps both that and a
+  `retry_after` refusal to a distinct `blocked` form error telling the user
+  to wait, because an immediate retry only prolongs the flag.
 - **The session is cached in the config entry.** `CONF_SESSION` (cookies, JWT,
   API config, login backoff) is written back by the coordinator's
   `_async_save_session` only when one of `jwt`, `config_fetched` or

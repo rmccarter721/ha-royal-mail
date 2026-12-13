@@ -21,7 +21,8 @@
     },
     "error": {
       "invalid_auth": "Royal Mail heeft deze inloggegevens geweigerd.",
-      "cannot_connect": "Kon Royal Mail niet bereiken. Probeer het opnieuw."
+      "cannot_connect": "Kon Royal Mail niet bereiken. Probeer het opnieuw.",
+      "blocked": "Royal Mail heeft de aanmelding vanaf deze verbinding geweigerd. Mogelijk heeft de botbescherming deze verbinding gemarkeerd of is er een tijdelijke blokkade actief — wacht even voordat u het opnieuw probeert."
     },
     "abort": {
       "already_configured": "Dat Royal Mail-account is al ingesteld.",

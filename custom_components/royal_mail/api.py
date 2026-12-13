@@ -284,7 +284,10 @@ class RoyalMailApiClient:
         response = await self._post_login_form()
         back_on_form = urlsplit(str(response.url)).path.rstrip("/").endswith("/login")
         if response.status_code >= 400:
-            raise RoyalMailApiError(f"login returned HTTP {response.status_code}")
+            raise RoyalMailApiError(
+                f"login returned HTTP {response.status_code}",
+                status_code=response.status_code,
+            )
         if not self._has_web_session() or back_on_form:
             if _rate_limited(response.text):
                 wait = self._login_backoff

@@ -21,7 +21,8 @@
     },
     "error": {
       "invalid_auth": "Royal Mail rejected these credentials.",
-      "cannot_connect": "Could not reach Royal Mail. Please try again."
+      "cannot_connect": "Could not reach Royal Mail. Please try again.",
+      "blocked": "Royal Mail refused the sign-in from this connection. Its bot protection may have flagged this connection, or a temporary login block is active — please wait a while before trying again."
     },
     "abort": {
       "already_configured": "That Royal Mail account is already set up.",

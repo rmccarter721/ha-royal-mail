@@ -65,6 +65,10 @@ async def test_user_flow_creates_entry(hass):
     [
         (RoyalMailAuthError("HTTP 401"), "invalid_auth"),
         (RoyalMailApiError("HTTP 500"), "cannot_connect"),
+        # A refused login (temporary block / Akamai 403 on the login POST)
+        # must not look like an outage or bad credentials.
+        (RoyalMailApiError("refused", retry_after=1800), "blocked"),
+        (RoyalMailApiError("login returned HTTP 403", status_code=403), "blocked"),
     ],
 )
 async def test_user_flow_surfaces_errors(hass, error, expected):

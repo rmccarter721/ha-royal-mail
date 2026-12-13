@@ -29,6 +29,21 @@ from .const import (
 
 _LOGGER = logging.getLogger(__name__)
 
+
+def _error_key(err: RoyalMailApiError) -> str:
+    """Map a sign-in failure to a form error the user can act on.
+
+    A refused login (Royal Mail's temporary block, or its Akamai edge
+    answering the login POST with 403 for a flagged connection) is not a
+    connectivity problem and must not be presented as one: retrying at once
+    only prolongs the block.
+    """
+    _LOGGER.warning("Royal Mail sign-in validation failed: %s", err)
+    if err.retry_after is not None or err.status_code == 403:
+        return "blocked"
+    return "cannot_connect"
+
+
 _PASSWORD_SELECTOR = selector.TextSelector(
     selector.TextSelectorConfig(type=selector.TextSelectorType.PASSWORD)
 )
@@ -71,10 +86,11 @@ class RoyalMailConfigFlow(ConfigFlow, domain=DOMAIN):
             email = user_input[CONF_EMAIL]
             try:
                 await self._validate(email, user_input[CONF_PASSWORD])
-            except RoyalMailAuthError:
+            except RoyalMailAuthError as err:
+                _LOGGER.warning("Royal Mail sign-in validation failed: %s", err)
                 errors["base"] = "invalid_auth"
-            except RoyalMailApiError:
-                errors["base"] = "cannot_connect"
+            except RoyalMailApiError as err:
+                errors["base"] = _error_key(err)
             else:
                 await self.async_set_unique_id(email)
                 self._abort_if_unique_id_configured()
@@ -107,10 +123,11 @@ class RoyalMailConfigFlow(ConfigFlow, domain=DOMAIN):
             email = user_input[CONF_EMAIL]
             try:
                 await self._validate(email, user_input[CONF_PASSWORD])
-            except RoyalMailAuthError:
+            except RoyalMailAuthError as err:
+                _LOGGER.warning("Royal Mail sign-in validation failed: %s", err)
                 errors["base"] = "invalid_auth"
-            except RoyalMailApiError:
-                errors["base"] = "cannot_connect"
+            except RoyalMailApiError as err:
+                errors["base"] = _error_key(err)
             else:
                 # Entering *another* account's credentials must abort rather
                 # than silently rebind this entry to a different account.

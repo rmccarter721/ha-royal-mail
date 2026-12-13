@@ -359,23 +359,27 @@ class RoyalMailApiClient:
                 f"one-time login link returned HTTP {page.status_code}",
                 status_code=page.status_code,
             )
-        if not self._has_web_session():
-            # The emailed link shows a confirm page whose button carries the
-            # one-time login route; follow it (still only GETs).
-            match = re.search(r'href="([^"]*user/reset/[^"]*/login[^"]*)"', page.text)
-            if not match:
-                raise RoyalMailAuthError(
-                    "the one-time link did not sign us in (already used?)"
-                )
+        # The emailed link often shows a confirm page whose button carries
+        # the one-time login route; always follow it when present. An
+        # anonymous visitor already holds an SSESS-named session cookie, so
+        # the jar alone proves nothing here — the token endpoint is the
+        # ground truth.
+        match = re.search(r'href="([^"]*user/reset/[^"]*/login[^"]*)"', page.text)
+        if match:
             await self._request(
                 "GET", urljoin(WEB_URL, match.group(1)), headers=_page_headers()
             )
-            if not self._has_web_session():
-                raise RoyalMailAuthError(
-                    "the one-time link did not sign us in (already used?)"
-                )
-        await self._async_load_config(force=True)
-        await self._mint_token()
+        if not self._has_web_session():
+            raise RoyalMailAuthError(
+                "the one-time link did not sign us in (already used?)"
+            )
+        try:
+            await self._async_load_config(force=True)
+            await self._mint_token()
+        except _SessionExpired as err:
+            raise RoyalMailAuthError(
+                "the one-time link did not sign us in (already used?)"
+            ) from err
         return {"userId": self.user_id, "email": self._email}
 
     async def async_login(self) -> dict[str, Any]:

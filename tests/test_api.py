@@ -1174,3 +1174,58 @@ async def test_a_broken_one_time_link_is_an_api_error():
     client = RoyalMailApiClient(EMAIL, PASSWORD, session=session)
     with pytest.raises(RoyalMailApiError):
         await client.async_verify_login_link(f"{WEB}/user/reset/12/1/tok/login")
+
+
+async def test_an_anonymous_session_cookie_does_not_skip_the_confirm_page():
+    """Drupal hands anonymous visitors an SSESS-named cookie too; the link
+    flow must still follow the confirm page's one-time login button."""
+    session = FakeSession()
+    session.route(
+        "GET",
+        "user/reset/12/1760000000/token",
+        FakeResponse(200, _reset_page(f"{WEB}/user/reset/12/1760000000/token/login")),
+        cookie=("SSESSanon", "anonymous-session"),
+    )
+    session.route(
+        "GET",
+        "user/reset/12/1760000000/token/login",
+        FakeResponse(302, "", url=f"{WEB}/user"),
+        cookie=("SSESSabc", "session-value"),
+    )
+    session.route(
+        "GET",
+        "spalp/rml_track_and_trace/json",
+        FakeResponse(200, json.dumps(CONFIG_PAYLOAD)),
+    )
+    session.route(
+        "GET",
+        f"{WEB}/user-data/jwt-token",
+        FakeResponse(200, json.dumps({"jwt_token": _jwt()})),
+    )
+    client = RoyalMailApiClient(EMAIL, PASSWORD, session=session)
+
+    assert await client.async_verify_login_link(
+        f"{WEB}/user/reset/12/1760000000/token"
+    ) == {"userId": "user-1", "email": EMAIL}
+
+
+async def test_a_used_link_with_a_stray_session_cookie_is_an_auth_error():
+    """An anonymous cookie plus an expired link must surface as invalid_link,
+    not as a connection error, when the token endpoint refuses us."""
+    session = FakeSession()
+    session.route(
+        "GET",
+        "user/reset/12/1760000000/token",
+        FakeResponse(200, "<p>This link is no longer valid.</p>"),
+        cookie=("SSESSanon", "anonymous-session"),
+    )
+    session.route(
+        "GET",
+        "spalp/rml_track_and_trace/json",
+        FakeResponse(200, json.dumps(CONFIG_PAYLOAD)),
+    )
+    session.route("GET", f"{WEB}/user-data/jwt-token", FakeResponse(403, "no"))
+    client = RoyalMailApiClient(EMAIL, PASSWORD, session=session)
+
+    with pytest.raises(RoyalMailAuthError):
+        await client.async_verify_login_link(f"{WEB}/user/reset/12/1760000000/token")

@@ -115,6 +115,7 @@ TRACKING_URL = (
 # data so a restart does not need a new sign-in: Royal Mail blocks repeated
 # logins for up to hours.
 CONF_SESSION = "session"
+CONF_SESSION_COOKIE = "session_cookie"
 
 # Delivered-parcels retention: keep delivered parcels visible for the last N
 # days, or keep only the N most recent — identical across the suite.

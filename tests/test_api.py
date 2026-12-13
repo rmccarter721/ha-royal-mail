@@ -21,6 +21,7 @@ from custom_components.royal_mail.api import (
     RoyalMailAuthError,
     _error_message,
     _jwt_claims,
+    state_from_session_cookie,
 )
 
 EMAIL = "user@example.test"
@@ -977,3 +978,80 @@ async def test_separate_throttles_do_not_interfere():
         EMAIL, PASSWORD, session=second_session, throttle=LoginThrottle()
     )
     assert await second.async_login() == {"userId": "user-1", "email": EMAIL}
+
+
+# ---------------------------------------------------------------------------
+# session-cookie sign-in
+# ---------------------------------------------------------------------------
+
+
+def test_state_from_session_cookie_parses_name_value():
+    state = state_from_session_cookie("SSESSabcdef12345678=cookie-value")
+    assert state["cookies"] == [
+        {
+            "name": "SSESSabcdef12345678",
+            "value": "cookie-value",
+            "domain": "www.royalmail.com",
+            "path": "/",
+            "secure": True,
+        }
+    ]
+
+
+def test_state_from_session_cookie_strips_a_cookie_header():
+    state = state_from_session_cookie("Cookie: SSESSabc=value ")
+    assert state["cookies"][0]["name"] == "SSESSabc"
+
+
+@pytest.mark.parametrize(
+    "value", ["", "just-a-value", "notsess=value", "SSESS=", "=value", "SSESS=  "]
+)
+def test_state_from_session_cookie_rejects_rubbish(value):
+    with pytest.raises(ValueError):
+        state_from_session_cookie(value)
+
+
+async def test_session_cookie_verifies_without_a_login_post():
+    """The cookie path must never post the login form."""
+    session = FakeSession()
+    session.route(
+        "GET",
+        "spalp/rml_track_and_trace/json",
+        FakeResponse(200, json.dumps(CONFIG_PAYLOAD)),
+    )
+    session.route(
+        "GET",
+        f"{WEB}/user-data/jwt-token",
+        FakeResponse(200, json.dumps({"jwt_token": _jwt()})),
+    )
+    client = RoyalMailApiClient(
+        EMAIL,
+        PASSWORD,
+        state_from_session_cookie("SSESSabc=cookie-value"),
+        session=session,
+    )
+
+    assert await client.async_verify_session_cookie() == {
+        "userId": "user-1",
+        "email": EMAIL,
+    }
+    assert not any(call[0] == "POST" for call in session.calls)
+
+
+async def test_a_rejected_session_cookie_is_an_auth_error():
+    session = FakeSession()
+    session.route(
+        "GET",
+        "spalp/rml_track_and_trace/json",
+        FakeResponse(200, json.dumps(CONFIG_PAYLOAD)),
+    )
+    session.route("GET", f"{WEB}/user-data/jwt-token", FakeResponse(403, "no"))
+    client = RoyalMailApiClient(
+        EMAIL,
+        PASSWORD,
+        state_from_session_cookie("SSESSabc=expired"),
+        session=session,
+    )
+
+    with pytest.raises(RoyalMailAuthError):
+        await client.async_verify_session_cookie()

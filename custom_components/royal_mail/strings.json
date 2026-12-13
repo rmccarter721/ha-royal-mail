@@ -4,10 +4,11 @@
     "step": {
       "user": {
         "title": "Set up Royal Mail",
-        "description": "Sign in with the account you use on the Royal Mail website or app. Your parcels are read from that account.",
+        "description": "Sign in with the account you use on the Royal Mail website or app. Your parcels are read from that account. If Royal Mail refuses sign-ins from your connection (bot protection), paste the SSESS cookie from a browser you signed in with — format name=value — and the login form is never used.",
         "data": {
           "email": "E-mail address",
-          "password": "Password"
+          "password": "Password",
+          "session_cookie": "Session cookie (optional)"
         }
       },
       "reauth_confirm": {
@@ -15,14 +16,16 @@
         "description": "Royal Mail no longer accepts the stored credentials. Enter them again for {account}.",
         "data": {
           "email": "E-mail address",
-          "password": "Password"
+          "password": "Password",
+          "session_cookie": "Session cookie (optional)"
         }
       }
     },
     "error": {
       "invalid_auth": "Royal Mail rejected these credentials.",
       "cannot_connect": "Could not reach Royal Mail. Please try again.",
-      "blocked": "Royal Mail refused the sign-in from this connection. Its bot protection may have flagged this connection, or a temporary login block is active — please wait a while before trying again."
+      "blocked": "Royal Mail refused the sign-in from this connection. Its bot protection may have flagged this connection, or a temporary login block is active — please wait a while before trying again.",
+      "invalid_session": "Royal Mail rejected the session cookie. Sign in to royalmail.com in your browser, then copy a fresh one (format name=value, starting with SSESS)."
     },
     "abort": {
       "already_configured": "That Royal Mail account is already set up.",

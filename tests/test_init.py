@@ -1,5 +1,6 @@
 """Tests for Royal Mail setup and unload."""
 
+import json
 from unittest.mock import AsyncMock, patch
 
 from homeassistant.config_entries import ConfigEntryState
@@ -8,10 +9,22 @@ from homeassistant.helpers import entity_registry as er
 import pytest
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
+import custom_components.royal_mail as CLIENT_MOD
 from custom_components.royal_mail.api import RoyalMailApiError, RoyalMailAuthError
 from custom_components.royal_mail.const import DOMAIN
 
 from .payloads import ACTIVE_CODE, active_sample
+from .test_api import (
+    API,
+    CLIENT_ID,
+    CONFIG_PAYLOAD,
+    HISTORY,
+    SUMMARY,
+    WEB,
+    FakeResponse,
+    FakeSession,
+    _jwt,
+)
 
 EMAIL = "user@example.test"
 CLIENT = "custom_components.royal_mail.api.RoyalMailApiClient"
@@ -194,3 +207,53 @@ async def test_setup_resumes_the_saved_session_without_a_login(hass):
     assert entry.state is ConfigEntryState.LOADED
     resume.assert_awaited_once()
     login.assert_not_awaited()
+
+
+async def test_setup_with_a_session_cookie_never_posts_a_login(hass):
+    """A cookie-only entry loads, polls, and never touches the login form.
+
+    The fake session has no login route at all: any POST would fail the
+    test with "unexpected request".
+    """
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        title=EMAIL,
+        unique_id=EMAIL,
+        data={
+            CONF_EMAIL: EMAIL,
+            CONF_PASSWORD: "hunter2",
+            "session_cookie": "SSESSabc=cookie-value",
+        },
+    )
+    entry.add_to_hass(hass)
+
+    session = FakeSession()
+    session.route(
+        "GET",
+        "spalp/rml_track_and_trace/json",
+        FakeResponse(200, json.dumps(CONFIG_PAYLOAD)),
+    )
+    session.route(
+        "GET",
+        f"{WEB}/user-data/jwt-token",
+        FakeResponse(200, json.dumps({"jwt_token": _jwt()})),
+    )
+    session.route(
+        "GET",
+        f"{API}user/user-1/history/{CLIENT_ID}",
+        FakeResponse(200, json.dumps(HISTORY)),
+    )
+    session.route("GET", f"{API}summary", FakeResponse(200, json.dumps(SUMMARY)))
+    real_client = CLIENT_MOD.RoyalMailApiClient
+
+    def factory(*args, **kwargs):
+        kwargs["session"] = session
+        return real_client(*args, **kwargs)
+
+    with patch("custom_components.royal_mail.RoyalMailApiClient", new=factory):
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+
+    assert entry.state is ConfigEntryState.LOADED
+    assert hass.states.get("sensor.royal_mail_incoming_parcels") is not None
+    assert not any(call[0] == "POST" for call in session.calls)

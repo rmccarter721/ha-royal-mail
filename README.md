@@ -75,6 +75,8 @@ Copy `custom_components/royal_mail` into your `config/custom_components/` folder
 
 Add the integration via **Settings → Devices & Services → Add Integration → Royal Mail** and sign in with your Royal Mail account email and password.
 
+If Royal Mail's bot protection refuses sign-ins from your connection (the form reports a refusal), leave the password as is and paste your **session cookie** instead: sign in to royalmail.com once in your normal browser, open the developer tools → Application → Cookies → `https://www.royalmail.com`, copy the cookie whose name starts with `SSESS`, and paste it as `name=value`. Home Assistant then reads your account through that session without ever posting the login form. The cookie lasts weeks; paste a fresh one if it eventually expires.
+
 There is nothing else to set up: every item already in the account's tracked items (the list on the Royal Mail website or app) is imported, and new items appear on the next poll. To track something new, add its tracking code to that list on royalmail.com — the integration then picks it up automatically.
 
 ## Options
@@ -197,6 +199,7 @@ logger:
 
 - **A parcel shows `unknown`** — Royal Mail has not scanned it yet (its summary is empty until the first scan), or the code is wrong. It will pick up automatically once scanned.
 - **A status logs "Unrecognised Royal Mail status"** — please [open an issue](https://github.com/rmccarter721/ha-royal-mail/issues/new?template=unrecognised_status.yml) with the logged line so the mapping can be extended.
+- **Sign-ins keep getting refused ("blocked")** — your connection's IP is flagged by Royal Mail's bot protection (an edge 403, before your credentials are even checked). Stop retrying and use the session-cookie route above; the flag usually decays within hours to a day, after which password sign-ins work again.
 - **A log line says "Unconfirmed Royal Mail mapping"** — pre-1.0, a guessed mapping (pickup detection, category fallback, timestamp shape) has not been confirmed on a real parcel yet. Please [open an issue](https://github.com/rmccarter721/ha-royal-mail/issues/new?template=unrecognised_status.yml) with the logged line.
 - **No collection-point name yet** — a parcel collected from a Post Office shows as pickup with `pickup_point: null`. The summary's location is the last scan location, which may be a depot rather than the collection point, so the name is only reported once a real parcel confirms it (`pickup_point` is a pending capability).
 - **Outgoing parcels** — the tracked-items summary is treated as incoming-only: items you *sent* are not expected to appear. This has not been confirmed either way on a real account; please report it if you see outgoing items listed (or missing ones you expected).

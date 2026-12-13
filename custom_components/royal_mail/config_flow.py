@@ -18,10 +18,16 @@ from homeassistant.data_entry_flow import section
 from homeassistant.helpers import selector
 import voluptuous as vol
 
-from .api import RoyalMailApiClient, RoyalMailApiError, RoyalMailAuthError
+from .api import (
+    RoyalMailApiClient,
+    RoyalMailApiError,
+    RoyalMailAuthError,
+    state_from_session_cookie,
+)
 from .const import (
     CONF_DELIVERED_FILTER_AMOUNT,
     CONF_DELIVERED_FILTER_TYPE,
+    CONF_SESSION_COOKIE,
     DEFAULT_DELIVERED_FILTER_AMOUNT,
     DEFAULT_DELIVERED_FILTER_TYPE,
     DOMAIN,
@@ -49,9 +55,16 @@ _PASSWORD_SELECTOR = selector.TextSelector(
 )
 
 
-# Royal Mail signs in with the account's e-mail address and password.
+# Royal Mail signs in with the account's e-mail address and password. The
+# session cookie is optional: pasting the browser's SSESS cookie skips the
+# login form entirely — the way in while Akamai refuses sign-in POSTs from
+# the user's connection.
 _USER_SCHEMA = vol.Schema(
-    {vol.Required(CONF_EMAIL): str, vol.Required(CONF_PASSWORD): _PASSWORD_SELECTOR}
+    {
+        vol.Required(CONF_EMAIL): str,
+        vol.Required(CONF_PASSWORD): _PASSWORD_SELECTOR,
+        vol.Optional(CONF_SESSION_COOKIE): _PASSWORD_SELECTOR,
+    }
 )
 
 
@@ -68,8 +81,23 @@ class RoyalMailConfigFlow(ConfigFlow, domain=DOMAIN):
         """Return the options flow handler."""
         return RoyalMailOptionsFlowHandler()
 
-    async def _validate(self, email: str, password: str) -> None:
-        """Validate credentials against the live website."""
+    async def _validate(
+        self, email: str, password: str, session_cookie: str | None = None
+    ) -> None:
+        """Validate credentials (or a pasted session cookie) against the site."""
+        if session_cookie:
+            # Cookie mode verifies with GETs only: it must never post the
+            # login form, which may be refused and prolong a connection flag.
+            try:
+                state = state_from_session_cookie(session_cookie)
+            except ValueError as err:
+                raise RoyalMailAuthError(str(err)) from err
+            client = RoyalMailApiClient(email, password, state)
+            try:
+                await client.async_verify_session_cookie()
+            finally:
+                await client.async_close()
+            return
         client = RoyalMailApiClient(email, password)
         try:
             await client.async_login()
@@ -84,11 +112,13 @@ class RoyalMailConfigFlow(ConfigFlow, domain=DOMAIN):
 
         if user_input is not None:
             email = user_input[CONF_EMAIL]
+            session_cookie = user_input.get(CONF_SESSION_COOKIE)
+            auth_error_key = "invalid_auth" if not session_cookie else "invalid_session"
             try:
-                await self._validate(email, user_input[CONF_PASSWORD])
+                await self._validate(email, user_input[CONF_PASSWORD], session_cookie)
             except RoyalMailAuthError as err:
                 _LOGGER.warning("Royal Mail sign-in validation failed: %s", err)
-                errors["base"] = "invalid_auth"
+                errors["base"] = auth_error_key
             except RoyalMailApiError as err:
                 errors["base"] = _error_key(err)
             else:
@@ -123,11 +153,13 @@ class RoyalMailConfigFlow(ConfigFlow, domain=DOMAIN):
 
         if user_input is not None:
             email = user_input[CONF_EMAIL]
+            session_cookie = user_input.get(CONF_SESSION_COOKIE)
+            auth_error_key = "invalid_auth" if not session_cookie else "invalid_session"
             try:
-                await self._validate(email, user_input[CONF_PASSWORD])
+                await self._validate(email, user_input[CONF_PASSWORD], session_cookie)
             except RoyalMailAuthError as err:
                 _LOGGER.warning("Royal Mail sign-in validation failed: %s", err)
-                errors["base"] = "invalid_auth"
+                errors["base"] = auth_error_key
             except RoyalMailApiError as err:
                 errors["base"] = _error_key(err)
             else:

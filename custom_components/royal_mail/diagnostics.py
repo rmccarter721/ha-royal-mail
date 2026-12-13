@@ -43,6 +43,7 @@ TO_REDACT = {
     "city",
     "street",
     "email",
+    "session_cookie",
     "name",
     "driver",
     "signature",

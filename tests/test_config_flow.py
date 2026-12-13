@@ -12,6 +12,7 @@ from custom_components.royal_mail.const import (
     CONF_DELIVERED_FILTER_AMOUNT,
     CONF_DELIVERED_FILTER_TYPE,
     CONF_INCLUDE_HISTORY,
+    CONF_SESSION_COOKIE,
     DOMAIN,
 )
 
@@ -242,3 +243,96 @@ async def test_options_flow_reloads_with_the_new_options(hass):
     assert result["data"] == expected
     # The reload must see the saved options, not the ones from before the form.
     assert seen == [expected]
+
+
+# ---------------------------------------------------------------------------
+# session cookie
+# ---------------------------------------------------------------------------
+
+
+async def test_user_flow_accepts_a_session_cookie_without_a_login(hass):
+    """A pasted cookie validates with GETs only and lands in the entry data."""
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": SOURCE_USER}
+    )
+    verify = AsyncMock(return_value={})
+    login = AsyncMock(side_effect=AssertionError("login form must not be posted"))
+    with (
+        patch(f"{CLIENT}.async_verify_session_cookie", new=verify),
+        patch(f"{CLIENT}.async_login", new=login),
+    ):
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"],
+            {
+                CONF_EMAIL: EMAIL,
+                CONF_PASSWORD: PASSWORD,
+                CONF_SESSION_COOKIE: "SSESSabc=cookie-value",
+            },
+        )
+
+    assert result["type"] == "create_entry"
+    assert result["data"][CONF_SESSION_COOKIE] == "SSESSabc=cookie-value"
+    verify.assert_awaited_once()
+    login.assert_not_awaited()
+
+
+async def test_a_rejected_session_cookie_shows_invalid_session(hass):
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": SOURCE_USER}
+    )
+    with patch(
+        f"{CLIENT}.async_verify_session_cookie",
+        new=AsyncMock(side_effect=RoyalMailAuthError("nope")),
+    ):
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"],
+            {
+                CONF_EMAIL: EMAIL,
+                CONF_PASSWORD: PASSWORD,
+                CONF_SESSION_COOKIE: "SSESSabc=expired",
+            },
+        )
+
+    assert result["type"] == "form"
+    assert result["errors"] == {"base": "invalid_session"}
+
+
+async def test_a_malformed_session_cookie_shows_invalid_session(hass):
+    """A bad format is refused locally, with no network attempt."""
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": SOURCE_USER}
+    )
+    with patch(
+        f"{CLIENT}.async_verify_session_cookie",
+        new=AsyncMock(side_effect=AssertionError("must not run")),
+    ):
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"],
+            {
+                CONF_EMAIL: EMAIL,
+                CONF_PASSWORD: PASSWORD,
+                CONF_SESSION_COOKIE: "just-a-value",
+            },
+        )
+
+    assert result["errors"] == {"base": "invalid_session"}
+
+
+async def test_reauth_accepts_a_session_cookie(hass):
+    entry = _entry()
+    entry.add_to_hass(hass)
+
+    result = await entry.start_reauth_flow(hass)
+    with patch(f"{CLIENT}.async_verify_session_cookie", new=AsyncMock(return_value={})):
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"],
+            {
+                CONF_EMAIL: EMAIL,
+                CONF_PASSWORD: PASSWORD,
+                CONF_SESSION_COOKIE: "SSESSabc=fresh",
+            },
+        )
+        await hass.async_block_till_done()
+
+    assert result["reason"] == "reauth_successful"
+    assert entry.data[CONF_SESSION_COOKIE] == "SSESSabc=fresh"

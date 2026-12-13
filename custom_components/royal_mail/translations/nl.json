@@ -4,10 +4,11 @@
     "step": {
       "user": {
         "title": "Royal Mail instellen",
-        "description": "Meld je aan met het account dat je op de website of in de app van Royal Mail gebruikt. Je pakketten worden uit dat account gelezen.",
+        "description": "Sign in with the account you use on the Royal Mail website or app. Your parcels are read from that account. If Royal Mail refuses sign-ins from your connection (bot protection), paste the SSESS cookie from a browser you signed in with — format name=value — and the login form is never used.",
         "data": {
           "email": "E-mailadres",
-          "password": "Wachtwoord"
+          "password": "Wachtwoord",
+          "session_cookie": "Sessie-cookie (optioneel)"
         }
       },
       "reauth_confirm": {
@@ -15,14 +16,16 @@
         "description": "Royal Mail accepteert de opgeslagen gegevens niet meer. Voer ze opnieuw in voor {account}.",
         "data": {
           "email": "E-mailadres",
-          "password": "Wachtwoord"
+          "password": "Wachtwoord",
+          "session_cookie": "Sessie-cookie (optioneel)"
         }
       }
     },
     "error": {
       "invalid_auth": "Royal Mail heeft deze inloggegevens geweigerd.",
       "cannot_connect": "Kon Royal Mail niet bereiken. Probeer het opnieuw.",
-      "blocked": "Royal Mail heeft de aanmelding vanaf deze verbinding geweigerd. Mogelijk heeft de botbescherming deze verbinding gemarkeerd of is er een tijdelijke blokkade actief — wacht even voordat u het opnieuw probeert."
+      "blocked": "Royal Mail heeft de aanmelding vanaf deze verbinding geweigerd. Mogelijk heeft de botbescherming deze verbinding gemarkeerd of is er een tijdelijke blokkade actief — wacht even voordat u het opnieuw probeert.",
+      "invalid_session": "Royal Mail heeft de sessie-cookie geweigerd. Meld u opnieuw aan op royalmail.com in uw browser en kopieer een nieuwe (opmaak naam=waarde, beginnend met SSESS)."
     },
     "abort": {
       "already_configured": "Dat Royal Mail-account is al ingesteld.",

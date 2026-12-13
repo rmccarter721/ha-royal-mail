@@ -8,7 +8,6 @@
         "data": {
           "email": "E-mail address",
           "password": "Password",
-          "session_cookie": "Session cookie (optional)",
           "login_link": "One-time login link (optional)"
         }
       },
@@ -18,7 +17,6 @@
         "data": {
           "email": "E-mail address",
           "password": "Password",
-          "session_cookie": "Session cookie (optional)",
           "login_link": "One-time login link (optional)"
         }
       }
@@ -27,7 +25,6 @@
       "invalid_auth": "Royal Mail rejected these credentials.",
       "cannot_connect": "Could not reach Royal Mail. Please try again.",
       "blocked": "Royal Mail refused the sign-in from this connection. Its bot protection may have flagged this connection, or a temporary login block is active — please wait a while before trying again.",
-      "invalid_session": "Royal Mail rejected the session cookie. Sign in to royalmail.com in your browser, then copy a fresh one (format name=value, starting with SSESS).",
       "invalid_link": "Royal Mail did not sign in through that link. Request a fresh \"forgotten password\" email on royalmail.com and paste the new link without opening it."
     },
     "abort": {

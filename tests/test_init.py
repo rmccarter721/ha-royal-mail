@@ -10,8 +10,12 @@ import pytest
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 import custom_components.royal_mail as CLIENT_MOD
-from custom_components.royal_mail.api import RoyalMailApiError, RoyalMailAuthError
-from custom_components.royal_mail.const import DOMAIN
+from custom_components.royal_mail.api import (
+    RoyalMailApiClient,
+    RoyalMailApiError,
+    RoyalMailAuthError,
+)
+from custom_components.royal_mail.const import CONF_SESSION, DOMAIN
 
 from .payloads import ACTIVE_CODE, active_sample
 from .test_api import (
@@ -19,6 +23,7 @@ from .test_api import (
     CLIENT_ID,
     CONFIG_PAYLOAD,
     HISTORY,
+    LOGIN_PAGE,
     SUMMARY,
     WEB,
     FakeResponse,
@@ -209,12 +214,38 @@ async def test_setup_resumes_the_saved_session_without_a_login(hass):
     login.assert_not_awaited()
 
 
-async def test_setup_with_a_session_cookie_never_posts_a_login(hass):
-    """A cookie-only entry loads, polls, and never touches the login form.
+async def test_setup_with_a_saved_session_never_posts_a_login(hass):
+    """An entry carrying a saved session loads and polls without the login
+    form — a restart after any successful sign-in must not burn another.
 
     The fake session has no login route at all: any POST would fail the
     test with "unexpected request".
     """
+    # produce a real saved session with a throwaway sign-in over a fake
+    # session of its own
+    source = FakeSession()
+    source.route("GET", f"{WEB}/login", FakeResponse(200, LOGIN_PAGE))
+    source.route(
+        "POST",
+        f"{WEB}/login",
+        FakeResponse(200, "welcome", url=f"{WEB}/?check_logged_in=1"),
+        cookie=("SSESSabc", "session-value"),
+    )
+    source.route(
+        "GET",
+        "spalp/rml_track_and_trace/json",
+        FakeResponse(200, json.dumps(CONFIG_PAYLOAD)),
+    )
+    source.route(
+        "GET",
+        f"{WEB}/user-data/jwt-token",
+        FakeResponse(200, json.dumps({"jwt_token": _jwt()})),
+    )
+    signed_in = RoyalMailApiClient(EMAIL, "hunter2", session=source)
+    await signed_in.async_login()
+    saved_state = signed_in.state
+    await signed_in.async_close()
+
     entry = MockConfigEntry(
         domain=DOMAIN,
         title=EMAIL,
@@ -222,7 +253,7 @@ async def test_setup_with_a_session_cookie_never_posts_a_login(hass):
         data={
             CONF_EMAIL: EMAIL,
             CONF_PASSWORD: "hunter2",
-            "session_cookie": "SSESSabc=cookie-value",
+            CONF_SESSION: saved_state,
         },
     )
     entry.add_to_hass(hass)

@@ -8,7 +8,6 @@
         "data": {
           "email": "E-mailadres",
           "password": "Wachtwoord",
-          "session_cookie": "Sessie-cookie (optioneel)",
           "login_link": "Eenmalige inloglink (optioneel)"
         }
       },
@@ -18,7 +17,6 @@
         "data": {
           "email": "E-mailadres",
           "password": "Wachtwoord",
-          "session_cookie": "Sessie-cookie (optioneel)",
           "login_link": "Eenmalige inloglink (optioneel)"
         }
       }
@@ -27,7 +25,6 @@
       "invalid_auth": "Royal Mail heeft deze inloggegevens geweigerd.",
       "cannot_connect": "Kon Royal Mail niet bereiken. Probeer het opnieuw.",
       "blocked": "Royal Mail heeft de aanmelding vanaf deze verbinding geweigerd. Mogelijk heeft de botbescherming deze verbinding gemarkeerd of is er een tijdelijke blokkade actief — wacht even voordat u het opnieuw probeert.",
-      "invalid_session": "Royal Mail heeft de sessie-cookie geweigerd. Meld u opnieuw aan op royalmail.com in uw browser en kopieer een nieuwe (opmaak naam=waarde, beginnend met SSESS).",
       "invalid_link": "Royal Mail is niet via die link ingelogd. Vraag op royalmail.com een nieuwe e-mail voor vergeten wachtwoord aan en plak de nieuwe link zonder deze te openen."
     },
     "abort": {

@@ -21,7 +21,6 @@ from custom_components.royal_mail.api import (
     RoyalMailAuthError,
     _error_message,
     _jwt_claims,
-    state_from_session_cookie,
 )
 
 EMAIL = "user@example.test"
@@ -984,97 +983,6 @@ async def test_separate_throttles_do_not_interfere():
 
 
 # ---------------------------------------------------------------------------
-# session-cookie sign-in
-# ---------------------------------------------------------------------------
-
-
-def test_state_from_session_cookie_parses_name_value():
-    state = state_from_session_cookie("SSESSabcdef12345678=cookie-value")
-    assert state["cookies"] == [
-        {
-            "name": "SSESSabcdef12345678",
-            "value": "cookie-value",
-            "domain": "www.royalmail.com",
-            "path": "/",
-            "secure": True,
-        }
-    ]
-
-
-def test_state_from_session_cookie_strips_a_cookie_header():
-    state = state_from_session_cookie("Cookie: SSESSabc=value ")
-    assert state["cookies"][0]["name"] == "SSESSabc"
-
-
-@pytest.mark.parametrize(
-    "value", ["", "just-a-value", "notsess=value", "SSESS=", "=value", "SSESS=  "]
-)
-def test_state_from_session_cookie_rejects_rubbish(value):
-    with pytest.raises(ValueError):
-        state_from_session_cookie(value)
-
-
-async def test_session_cookie_verifies_without_a_login_post():
-    """The cookie path must never post the login form."""
-    session = FakeSession()
-    session.route(
-        "GET",
-        "spalp/rml_track_and_trace/json",
-        FakeResponse(200, json.dumps(CONFIG_PAYLOAD)),
-    )
-    session.route(
-        "GET",
-        f"{WEB}/user-data/jwt-token",
-        FakeResponse(200, json.dumps({"jwt_token": _jwt()})),
-    )
-    client = RoyalMailApiClient(
-        EMAIL,
-        PASSWORD,
-        state_from_session_cookie("SSESSabc=cookie-value"),
-        session=session,
-    )
-
-    assert await client.async_verify_session_cookie() == {
-        "userId": "user-1",
-        "email": EMAIL,
-    }
-    assert not any(call[0] == "POST" for call in session.calls)
-
-
-async def test_a_rejected_session_cookie_is_an_auth_error():
-    session = FakeSession()
-    session.route(
-        "GET",
-        "spalp/rml_track_and_trace/json",
-        FakeResponse(200, json.dumps(CONFIG_PAYLOAD)),
-    )
-    session.route("GET", f"{WEB}/user-data/jwt-token", FakeResponse(403, "no"))
-    client = RoyalMailApiClient(
-        EMAIL,
-        PASSWORD,
-        state_from_session_cookie("SSESSabc=expired"),
-        session=session,
-    )
-
-    with pytest.raises(RoyalMailAuthError):
-        await client.async_verify_session_cookie()
-
-
-async def test_the_login_form_is_posted_to_the_drupal_route():
-    """The /login alias is edge-refused for flagged connections; the native
-    route is not. The POST must target /user/login, with the page as referrer.
-    """
-    session = FakeSession()
-    _queue_sign_in(session)
-    client = RoyalMailApiClient(EMAIL, PASSWORD, session=session)
-    await client.async_login()
-
-    post = next(call for call in session.calls if call[0] == "POST")
-    assert post[1] == f"{WEB}/login"
-    assert post[4]["Referer"] == f"{WEB}/login"
-
-
-# ---------------------------------------------------------------------------
 # one-time "forgotten password" link
 # ---------------------------------------------------------------------------
 
@@ -1102,9 +1010,7 @@ def _queue_reset_flow(session: FakeSession, *, sign_in=True) -> None:
         "GET", "user/reset/12/1760000000/tok/1", FakeResponse(200, CONFIRM_PAGE)
     )
     session.route(
-        "POST",
-        "user/reset/12/1760000000/tok",
-        FakeResponse(200, SET_PW_PAGE),
+        "POST", "user/reset/12/1760000000/tok", FakeResponse(200, SET_PW_PAGE)
     )
     session.route(
         "POST",

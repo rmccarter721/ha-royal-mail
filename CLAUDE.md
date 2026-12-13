@@ -68,13 +68,8 @@ build.
   data); that carries `status_code=403`, and the flow maps both that and a
   `retry_after` refusal to a distinct `blocked` form error telling the user
   to wait, because an immediate retry only prolongs the flag. For exactly
-  that case the config flow accepts an optional **session cookie**: the user
-  pastes the browser's `SSESS…=…` cookie, `state_from_session_cookie()` turns
-  it into a resumable state, and `async_verify_session_cookie()` validates it
-  by minting a token — GETs only, the login form is never posted, and the
-  subsequent web-API calls go to `api-web.royalmail.com`, which has no
-  Akamai protection. A rejected cookie is `invalid_session` (a fresh paste),
-  not reauth of the password. Every sign-in
+  that case the config flow accepts the **one-time login link** (see the
+  next bullet). Every sign-in
   (setup resume fallback, coordinator, config flow) also passes through the
   shared `LoginThrottle`: attempts are spaced 60 s apart across all clients
   in the process and a refusal pauses everyone, because a config-flow
@@ -91,9 +86,8 @@ build.
   typed in the flow (documented in the form); the typed password never
   rides with the first step. Only the reset-path POSTs are used — never
   the refused `/login` form — and the flow persists the resulting session
-  as `CONF_SESSION` so setup resumes it instead of signing in again. The
-  session cookie (`async_verify_session_cookie()`) is the advanced
-  fallback; a used link is a distinct `invalid_link` error.
+  as `CONF_SESSION` so setup resumes it instead of signing in again. A
+  used link is a distinct `invalid_link` error.
 - **The session is cached in the config entry, and setup resumes it.**
   `CONF_SESSION` (cookies, JWT, API config, login backoff) is written back by
   the coordinator's `_async_save_session` only when one of `jwt`,

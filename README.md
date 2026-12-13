@@ -77,8 +77,6 @@ Add the integration via **Settings → Devices & Services → Add Integration �
 
 If Royal Mail's bot protection refuses sign-ins from your connection (the form reports a refusal), use the **one-time login link** instead: request a "forgotten password" email on royalmail.com, copy the link from that email **without opening it**, and paste it into the *One-time login link* field. Opening the link in your browser would use it up — Home Assistant needs to follow it itself. Royal Mail's reset flow asks you to set a new password, so **the password you enter in this form becomes your Royal Mail password**. The session is saved, so restarts don't repeat this. When the saved session eventually expires, sign in normally again or paste a fresh link.
 
-Advanced alternative: paste your browser's **session cookie** (developer tools → Application → Cookies → `https://www.royalmail.com` → the cookie whose name starts with `SSESS`, as `name=value`). Both routes read your account without ever posting the login form.
-
 There is nothing else to set up: every item already in the account's tracked items (the list on the Royal Mail website or app) is imported, and new items appear on the next poll. To track something new, add its tracking code to that list on royalmail.com — the integration then picks it up automatically.
 
 ## Options

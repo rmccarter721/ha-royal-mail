@@ -48,8 +48,9 @@ LOGIN_URL = f"{WEB_URL}/login"
 # POSTs to /login and its variants are the only way Drupal processes the
 # login form. Akamai refuses them from connections it has flagged, so the
 # config flow also accepts the one-time login link from the site's
-# "forgotten password" email and a pasted session cookie — both GET-only
-# (async_verify_login_link / async_verify_session_cookie).
+# "forgotten password" email: its confirm and set-password steps live on
+# /user/reset and /register paths and sign the session in without the
+# login form.
 CONFIG_URL = f"{WEB_URL}/spalp/rml_track_and_trace/json"
 TRACK_PAGE_URL = f"{WEB_URL}/track-your-item"
 # suite: allow browser user-agent (Akamai serves a bot challenge instead of the
@@ -242,36 +243,6 @@ class ApiConfig:
         )
 
 
-def state_from_session_cookie(value: str) -> dict[str, Any]:
-    """Turn a pasted ``name=value`` session cookie into a resumable state.
-
-    The cookie must be the website's Drupal session one (name starts with
-    ``SSESS``); the value is the browser's, so HA never posts the login form.
-    Raises ``ValueError`` on anything that is not a usable cookie.
-    """
-    text = value.strip()
-    if text.lower().startswith("cookie:"):
-        text = text[7:].strip()
-    name, sep, cookie_value = text.partition("=")
-    name = name.strip()
-    cookie_value = cookie_value.strip()
-    if not sep or not name or not cookie_value:
-        raise ValueError("expected the cookie as name=value")
-    if not name.upper().startswith("SSESS"):
-        raise ValueError("not a website session cookie (expected SSESS...)")
-    return {
-        "cookies": [
-            {
-                "name": name,
-                "value": cookie_value,
-                "domain": "www.royalmail.com",
-                "path": "/",
-                "secure": True,
-            }
-        ]
-    }
-
-
 class RoyalMailApiClient:
     """Signs in to royalmail.com and reads the account's tracked items."""
 
@@ -329,19 +300,6 @@ class RoyalMailApiClient:
     async def async_close(self) -> None:
         """Close the HTTP session."""
         await self._session.close()
-
-    async def async_verify_session_cookie(self) -> dict[str, Any]:
-        """Validate a user-provided session cookie by minting a token.
-
-        GETs only — the login form is never posted, so this works even while
-        Akamai refuses sign-in POSTs from a flagged connection. A rejected
-        cookie is an auth error: the user pastes a fresh one.
-        """
-        try:
-            await self._mint_token()
-        except _SessionExpired as err:
-            raise RoyalMailAuthError("Royal Mail rejected the session cookie") from err
-        return {"userId": self.user_id, "email": self._email}
 
     async def async_verify_login_link(
         self, link_url: str, password: str

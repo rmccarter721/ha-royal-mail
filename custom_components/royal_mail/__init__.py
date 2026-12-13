@@ -11,13 +11,8 @@ from homeassistant.const import CONF_EMAIL, CONF_PASSWORD
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryAuthFailed, ConfigEntryNotReady
 
-from .api import (
-    RoyalMailApiClient,
-    RoyalMailApiError,
-    RoyalMailAuthError,
-    state_from_session_cookie,
-)
-from .const import CONF_SESSION, CONF_SESSION_COOKIE, DOMAIN, PLATFORMS
+from .api import RoyalMailApiClient, RoyalMailApiError, RoyalMailAuthError
+from .const import CONF_SESSION, DOMAIN, PLATFORMS
 from .contents import ContentsStore
 from .coordinator import RoyalMailCoordinator
 from .services import async_setup_services, async_unload_services
@@ -39,16 +34,10 @@ type RoyalMailConfigEntry = ConfigEntry[RoyalMailData]
 
 async def async_setup_entry(hass: HomeAssistant, entry: RoyalMailConfigEntry) -> bool:
     """Set up Royal Mail from a config entry."""
-    # A saved session wins; without one, an imported browser session cookie
-    # lets the entry start (and poll) without ever posting the login form —
-    # the only route while Akamai refuses sign-in POSTs from this connection.
-    session_state = entry.data.get(CONF_SESSION)
-    if session_state is None and entry.data.get(CONF_SESSION_COOKIE):
-        session_state = state_from_session_cookie(entry.data[CONF_SESSION_COOKIE])
     client = RoyalMailApiClient(
         entry.data[CONF_EMAIL],
         entry.data[CONF_PASSWORD],
-        session_state,
+        entry.data.get(CONF_SESSION),
     )
 
     try:

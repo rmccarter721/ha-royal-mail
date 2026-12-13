@@ -41,7 +41,7 @@ _LOGGER = logging.getLogger(__name__)
 # The ``?template=`` parameter matters: without it the link opens a blank form,
 # and the report comes back missing the version and the log line we need.
 NEW_ISSUE_URL = (
-    "https://github.com/ha-parcel-integrations/ha-royal-mail/issues/new"
+    "https://github.com/rmccarter721/ha-royal-mail/issues/new"
     "?template=unrecognised_status.yml"
 )
 

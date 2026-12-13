@@ -1,8 +1,8 @@
 # Royal Mail Parcel Tracker
 
 <!-- ha-marketplace:exclude-start -->
-[![Release](https://img.shields.io/github/v/release/ha-parcel-integrations/ha-royal-mail.svg)](https://github.com/ha-parcel-integrations/ha-royal-mail/releases)
-[![Downloads](https://img.shields.io/github/downloads/ha-parcel-integrations/ha-royal-mail/total.svg)](https://github.com/ha-parcel-integrations/ha-royal-mail/releases)
+[![Release](https://img.shields.io/github/v/release/rmccarter721/ha-royal-mail.svg)](https://github.com/rmccarter721/ha-royal-mail/releases)
+[![Downloads](https://img.shields.io/github/downloads/rmccarter721/ha-royal-mail/total.svg)](https://github.com/rmccarter721/ha-royal-mail/releases)
 [![Marketplace](https://img.shields.io/badge/Marketplace-Custom-41BDF5.svg)](https://hacs.xyz)
 [![License](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
 <!-- ha-marketplace:exclude-end -->
@@ -56,9 +56,9 @@ A custom Home Assistant integration that tracks your [Royal Mail](https://www.ro
 
 Click the button below to open this repository in the Marketplace, then install **Royal Mail**:
 
-[![Open your Home Assistant instance and open a repository inside the Marketplace.](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=ha-parcel-integrations&repository=ha-royal-mail&category=integration)
+[![Open your Home Assistant instance and open a repository inside the Marketplace.](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=rmccarter721&repository=ha-royal-mail&category=integration)
 
-Or add it by hand: in the Marketplace, choose the three-dot menu → **Custom repositories**, add `https://github.com/ha-parcel-integrations/ha-royal-mail` as an **Integration** and install **Royal Mail**.
+Or add it by hand: in the Marketplace, choose the three-dot menu → **Custom repositories**, add `https://github.com/rmccarter721/ha-royal-mail` as an **Integration** and install **Royal Mail**.
 
 Restart Home Assistant if it asks you to.
 
@@ -194,7 +194,7 @@ logger:
 ## Troubleshooting
 
 - **A parcel shows `unknown`** — Royal Mail has not scanned it yet (its summary is empty until the first scan), or the code is wrong. It will pick up automatically once scanned.
-- **A status logs "Unrecognised Royal Mail status"** — please [open an issue](https://github.com/ha-parcel-integrations/ha-royal-mail/issues/new?template=unrecognised_status.yml) with the logged line so the mapping can be extended.
+- **A status logs "Unrecognised Royal Mail status"** — please [open an issue](https://github.com/rmccarter721/ha-royal-mail/issues/new?template=unrecognised_status.yml) with the logged line so the mapping can be extended.
 
 ## Related integrations
 

@@ -1,0 +1,20 @@
+{
+  "domain": "royal_mail",
+  "name": "Royal Mail",
+  "categories": [
+    "productivity_information"
+  ],
+  "codeowners": [
+    "@rmccarter721"
+  ],
+  "config_flow": true,
+  "documentation": "https://github.com/ha-parcel-integrations/ha-royal-mail",
+  "integration_type": "hub",
+  "iot_class": "cloud_polling",
+  "issue_tracker": "https://github.com/ha-parcel-integrations/ha-royal-mail/issues",
+  "quality_scale": "silver",
+  "requirements": [
+    "curl_cffi==0.16.3"
+  ],
+  "version": "0.1.0"
+}

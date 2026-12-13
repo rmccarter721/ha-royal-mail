@@ -1,0 +1,213 @@
+"""Tests for the Royal Mail config and options flow."""
+
+from unittest.mock import AsyncMock, patch
+
+from homeassistant.config_entries import SOURCE_USER
+from homeassistant.const import CONF_EMAIL, CONF_PASSWORD
+import pytest
+from pytest_homeassistant_custom_component.common import MockConfigEntry
+
+from custom_components.royal_mail.api import RoyalMailApiError, RoyalMailAuthError
+from custom_components.royal_mail.const import (
+    CONF_DELIVERED_FILTER_AMOUNT,
+    CONF_DELIVERED_FILTER_TYPE,
+    CONF_INCLUDE_HISTORY,
+    DOMAIN,
+)
+
+from .payloads import active_sample
+
+EMAIL = "user@example.test"
+CLIENT = "custom_components.royal_mail.api.RoyalMailApiClient"
+PASSWORD = "hunter2"
+CREDENTIALS = {CONF_EMAIL: EMAIL, CONF_PASSWORD: PASSWORD}
+
+LOGIN = "custom_components.royal_mail.config_flow.RoyalMailApiClient.async_login"
+
+
+def _entry(email: str = EMAIL) -> MockConfigEntry:
+    return MockConfigEntry(
+        domain=DOMAIN,
+        title=email,
+        unique_id=email,
+        data={CONF_EMAIL: email, CONF_PASSWORD: PASSWORD},
+        options={
+            CONF_DELIVERED_FILTER_TYPE: "days",
+            CONF_DELIVERED_FILTER_AMOUNT: 7,
+            CONF_INCLUDE_HISTORY: False,
+        },
+    )
+
+
+# ---------------------------------------------------------------------------
+# user step
+# ---------------------------------------------------------------------------
+
+
+async def test_user_flow_creates_entry(hass):
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": SOURCE_USER}
+    )
+    assert result["step_id"] == "user"
+
+    with patch(LOGIN, new=AsyncMock(return_value={"accountId": "abc"})):
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], CREDENTIALS
+        )
+
+    assert result["type"] == "create_entry"
+    assert result["title"] == EMAIL
+    assert result["data"] == CREDENTIALS
+
+
+@pytest.mark.parametrize(
+    ("error", "expected"),
+    [
+        (RoyalMailAuthError("HTTP 401"), "invalid_auth"),
+        (RoyalMailApiError("HTTP 500"), "cannot_connect"),
+    ],
+)
+async def test_user_flow_surfaces_errors(hass, error, expected):
+    """Bad credentials and an outage must not look the same to the user."""
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": SOURCE_USER}
+    )
+    with patch(LOGIN, new=AsyncMock(side_effect=error)):
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], CREDENTIALS
+        )
+
+    assert result["type"] == "form"
+    assert result["errors"] == {"base": expected}
+
+
+async def test_user_flow_aborts_on_duplicate_account(hass):
+    _entry().add_to_hass(hass)
+
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": SOURCE_USER}
+    )
+    with patch(LOGIN, new=AsyncMock(return_value={})):
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], CREDENTIALS
+        )
+
+    assert result["type"] == "abort"
+    assert result["reason"] == "already_configured"
+
+
+# ---------------------------------------------------------------------------
+# reauth
+# ---------------------------------------------------------------------------
+
+
+async def test_reauth_updates_the_password(hass):
+    entry = _entry()
+    entry.add_to_hass(hass)
+
+    result = await entry.start_reauth_flow(hass)
+    assert result["step_id"] == "reauth_confirm"
+
+    with patch(LOGIN, new=AsyncMock(return_value={})):
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], {CONF_EMAIL: EMAIL, CONF_PASSWORD: "new-password"}
+        )
+        await hass.async_block_till_done()
+
+    assert result["type"] == "abort"
+    assert result["reason"] == "reauth_successful"
+    assert entry.data[CONF_PASSWORD] == "new-password"
+
+
+async def test_reauth_rejects_a_different_account(hass):
+    """Entering another account's credentials must not silently rebind."""
+    entry = _entry()
+    entry.add_to_hass(hass)
+
+    result = await entry.start_reauth_flow(hass)
+    with patch(LOGIN, new=AsyncMock(return_value={})):
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"],
+            {CONF_EMAIL: "someone-else@example.test", CONF_PASSWORD: PASSWORD},
+        )
+
+    assert result["type"] == "abort"
+    assert result["reason"] == "wrong_account"
+    assert entry.data[CONF_EMAIL] == EMAIL
+
+
+async def test_reauth_surfaces_invalid_credentials(hass):
+    entry = _entry()
+    entry.add_to_hass(hass)
+
+    result = await entry.start_reauth_flow(hass)
+    with patch(LOGIN, new=AsyncMock(side_effect=RoyalMailAuthError("HTTP 401"))):
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], CREDENTIALS
+        )
+
+    assert result["type"] == "form"
+    assert result["errors"] == {"base": "invalid_auth"}
+
+
+async def test_reauth_surfaces_connection_errors(hass):
+    entry = _entry()
+    entry.add_to_hass(hass)
+
+    result = await entry.start_reauth_flow(hass)
+    with patch(LOGIN, new=AsyncMock(side_effect=RoyalMailApiError("HTTP 500"))):
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], CREDENTIALS
+        )
+
+    assert result["errors"] == {"base": "cannot_connect"}
+
+
+# ---------------------------------------------------------------------------
+# options
+# ---------------------------------------------------------------------------
+
+
+async def test_options_flow_reloads_with_the_new_options(hass):
+    entry = _entry()
+    entry.add_to_hass(hass)
+
+    seen = []
+    real_schedule = hass.config_entries.async_schedule_reload
+
+    def _record(entry_id):
+        seen.append(dict(entry.options))
+        return real_schedule(entry_id)
+
+    with (
+        patch(f"{CLIENT}.async_login", new=AsyncMock(return_value={})),
+        patch(
+            f"{CLIENT}.async_get_parcels",
+            new=AsyncMock(return_value=[active_sample()]),
+        ),
+        patch.object(hass.config_entries, "async_schedule_reload", side_effect=_record),
+    ):
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+
+        result = await hass.config_entries.options.async_init(entry.entry_id)
+        assert result["step_id"] == "init"
+        result = await hass.config_entries.options.async_configure(
+            result["flow_id"],
+            {
+                "delivered": {
+                    CONF_DELIVERED_FILTER_TYPE: "parcels",
+                    CONF_DELIVERED_FILTER_AMOUNT: 5,
+                },
+            },
+        )
+        await hass.async_block_till_done()
+
+    expected = {
+        CONF_DELIVERED_FILTER_TYPE: "parcels",
+        CONF_DELIVERED_FILTER_AMOUNT: 5,
+    }
+    assert result["type"] == "create_entry"
+    assert result["data"] == expected
+    # The reload must see the saved options, not the ones from before the form.
+    assert seen == [expected]

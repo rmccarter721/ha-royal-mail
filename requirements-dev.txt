@@ -1,0 +1,5 @@
+pytest
+pytest-asyncio
+pytest-homeassistant-custom-component
+ruff==0.17.0
+curl_cffi==0.16.3

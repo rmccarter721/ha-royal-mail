@@ -1,0 +1,321 @@
+"""Tests for the Royal Mail coordinator: fetching and events.
+
+The parcel mapping itself is covered by ``test_parcels.py``.
+"""
+
+from unittest.mock import AsyncMock, patch
+
+from homeassistant.exceptions import ConfigEntryAuthFailed
+from homeassistant.helpers import device_registry as dr
+import pytest
+from pytest_homeassistant_custom_component.common import MockConfigEntry
+
+from custom_components.royal_mail.api import RoyalMailAuthError
+from custom_components.royal_mail.const import (
+    CONF_DELIVERED_FILTER_AMOUNT,
+    CONF_DELIVERED_FILTER_TYPE,
+    DOMAIN,
+    ParcelStatus,
+)
+from custom_components.royal_mail.coordinator import RoyalMailCoordinator
+from custom_components.royal_mail.parcels import normalize_parcel
+
+from .payloads import ACTIVE_CODE, active_sample, delivered_sample
+
+EMAIL = "user@example.test"
+COORDINATOR = "custom_components.royal_mail.coordinator"
+
+
+def _entry() -> MockConfigEntry:
+    return MockConfigEntry(
+        domain=DOMAIN,
+        title=EMAIL,
+        unique_id=EMAIL,
+        data={"email": EMAIL, "password": "hunter2"},
+        # Keep-most-recent-100 so the delivered-retention filter never trims
+        # the (old, fixed-date) sample parcels these tests assert on.
+        options={
+            CONF_DELIVERED_FILTER_TYPE: "parcels",
+            CONF_DELIVERED_FILTER_AMOUNT: 100,
+        },
+    )
+
+
+def _in_transit(code: str = ACTIVE_CODE) -> dict:
+    sample = active_sample(code)
+    sample["summary"]["lastEventCode"] = "EVOCO"
+    sample["summary"]["statusCategory"] = "We've got it"
+    sample["summary"]["statusDescription"] = "In transit"
+    return sample
+
+
+# ---------------------------------------------------------------------------
+# fetching
+# ---------------------------------------------------------------------------
+
+
+async def test_update_splits_active_and_delivered(hass):
+    entry = _entry()
+    entry.add_to_hass(hass)
+    client = AsyncMock()
+    client.async_get_parcels.return_value = [active_sample(), delivered_sample()]
+    coordinator = RoyalMailCoordinator(hass, client, entry)
+
+    data = await coordinator._async_update_data()
+
+    assert [parcel["barcode"] for parcel in data] == [ACTIVE_CODE]
+    assert len(coordinator.delivered) == 1
+    assert coordinator.last_success_time is not None
+
+
+async def test_update_handles_an_empty_account(hass):
+    entry = _entry()
+    entry.add_to_hass(hass)
+    client = AsyncMock()
+    client.async_get_parcels.return_value = []
+    coordinator = RoyalMailCoordinator(hass, client, entry)
+
+    assert await coordinator._async_update_data() == []
+
+
+async def test_expired_session_triggers_reauth(hass):
+    """An expired session must start reauth, not retry forever."""
+    entry = _entry()
+    entry.add_to_hass(hass)
+    client = AsyncMock()
+    client.async_get_parcels.side_effect = RoyalMailAuthError("HTTP 401")
+    coordinator = RoyalMailCoordinator(hass, client, entry)
+
+    with pytest.raises(ConfigEntryAuthFailed):
+        await coordinator._async_update_data()
+
+
+# ---------------------------------------------------------------------------
+# events
+# ---------------------------------------------------------------------------
+
+
+async def test_first_refresh_fires_nothing(hass):
+    """Otherwise every restart floods the user with "registered" events."""
+    entry = _entry()
+    entry.add_to_hass(hass)
+    client = AsyncMock()
+    client.async_get_parcels.return_value = [active_sample()]
+    coordinator = RoyalMailCoordinator(hass, client, entry)
+
+    fired = []
+    for suffix in (
+        "parcel_registered",
+        "parcel_status_changed",
+        "parcel_delivered",
+        "parcel_delivery_time_changed",
+    ):
+        hass.bus.async_listen(f"{DOMAIN}_{suffix}", lambda e: fired.append(e))
+
+    await coordinator._async_update_data()
+    await hass.async_block_till_done()
+
+    assert fired == []
+
+
+async def test_event_carries_device_id(hass):
+    entry = _entry()
+    entry.add_to_hass(hass)
+    device = dr.async_get(hass).async_get_or_create(
+        config_entry_id=entry.entry_id,
+        identifiers={(DOMAIN, entry.entry_id)},
+    )
+    client = AsyncMock()
+    coordinator = RoyalMailCoordinator(hass, client, entry)
+
+    events = []
+    hass.bus.async_listen(f"{DOMAIN}_parcel_status_changed", lambda e: events.append(e))
+
+    client.async_get_parcels.return_value = [_in_transit()]
+    await coordinator._async_update_data()
+    client.async_get_parcels.return_value = [active_sample()]
+    await coordinator._async_update_data()
+    await hass.async_block_till_done()
+
+    assert events[0].data["device_id"] == device.id
+
+
+async def test_fires_status_changed_event(hass):
+    entry = _entry()
+    entry.add_to_hass(hass)
+    client = AsyncMock()
+    coordinator = RoyalMailCoordinator(hass, client, entry)
+
+    events = []
+    hass.bus.async_listen(f"{DOMAIN}_parcel_status_changed", lambda e: events.append(e))
+
+    client.async_get_parcels.return_value = [_in_transit()]
+    await coordinator._async_update_data()  # first refresh: suppressed
+    client.async_get_parcels.return_value = [active_sample()]
+    await coordinator._async_update_data()
+    await hass.async_block_till_done()
+
+    assert len(events) == 1
+    assert events[0].data["old_status"] == ParcelStatus.IN_TRANSIT
+    assert events[0].data["new_status"] == ParcelStatus.OUT_FOR_DELIVERY
+
+
+async def test_delivery_fires_delivered_event_and_not_status_changed(hass):
+    """The hop to delivered fires exactly one, dedicated event."""
+    entry = _entry()
+    entry.add_to_hass(hass)
+    client = AsyncMock()
+    coordinator = RoyalMailCoordinator(hass, client, entry)
+
+    delivered = []
+    changed = []
+    hass.bus.async_listen(f"{DOMAIN}_parcel_delivered", lambda e: delivered.append(e))
+    hass.bus.async_listen(
+        f"{DOMAIN}_parcel_status_changed", lambda e: changed.append(e)
+    )
+
+    client.async_get_parcels.return_value = [active_sample()]
+    await coordinator._async_update_data()
+    client.async_get_parcels.return_value = [delivered_sample(ACTIVE_CODE)]
+    await coordinator._async_update_data()
+    await hass.async_block_till_done()
+
+    assert changed == []
+    assert len(delivered) == 1
+    assert delivered[0].data["status"] == ParcelStatus.DELIVERED
+
+
+async def test_no_events_for_parcel_first_seen_delivered(hass):
+    """A parcel already delivered when it first appears fires nothing."""
+    entry = _entry()
+    entry.add_to_hass(hass)
+    client = AsyncMock()
+    coordinator = RoyalMailCoordinator(hass, client, entry)
+
+    fired = []
+    hass.bus.async_listen(f"{DOMAIN}_parcel_registered", lambda e: fired.append(e))
+    hass.bus.async_listen(f"{DOMAIN}_parcel_delivered", lambda e: fired.append(e))
+
+    client.async_get_parcels.return_value = [active_sample()]
+    await coordinator._async_update_data()  # first refresh seeds the state
+    client.async_get_parcels.return_value = [active_sample(), delivered_sample()]
+    await coordinator._async_update_data()
+    await hass.async_block_till_done()
+
+    assert fired == []
+
+
+async def test_fires_registered_event_for_new_parcel(hass):
+    entry = _entry()
+    entry.add_to_hass(hass)
+    client = AsyncMock()
+    coordinator = RoyalMailCoordinator(hass, client, entry)
+
+    events = []
+    hass.bus.async_listen(f"{DOMAIN}_parcel_registered", lambda e: events.append(e))
+
+    client.async_get_parcels.return_value = [active_sample()]
+    await coordinator._async_update_data()  # first refresh: suppressed
+    client.async_get_parcels.return_value = [
+        active_sample(),
+        active_sample("EXAMPLE888888"),
+    ]
+    await coordinator._async_update_data()
+    await hass.async_block_till_done()
+
+    assert len(events) == 1
+    assert events[0].data["barcode"] == "EXAMPLE888888"
+
+
+async def test_a_parcel_the_delivered_list_leaves_out_still_fires_delivered(hass):
+    """The retention option limits the delivered sensor, never the events."""
+    entry = _entry()
+    entry.add_to_hass(hass)
+    hass.config_entries.async_update_entry(
+        entry, options={**entry.options, CONF_DELIVERED_FILTER_AMOUNT: 1}
+    )
+    client = AsyncMock()
+    coordinator = RoyalMailCoordinator(hass, client, entry)
+
+    delivered = []
+    hass.bus.async_listen(f"{DOMAIN}_parcel_delivered", lambda e: delivered.append(e))
+
+    other = "EXAMPLE888888"
+    client.async_get_parcels.return_value = [active_sample(), active_sample(other)]
+    await coordinator._async_update_data()
+
+    older = delivered_sample(ACTIVE_CODE)
+    newer = delivered_sample(other)
+    newer["summary"]["lastEventDateTime"] = "2026-04-30T13:12:42+01:00"
+    client.async_get_parcels.return_value = [older, newer]
+    await coordinator._async_update_data()
+    await hass.async_block_till_done()
+
+    assert sorted(event.data["barcode"] for event in delivered) == sorted(
+        [ACTIVE_CODE, other]
+    )
+    assert [parcel["barcode"] for parcel in coordinator.delivered] == [other]
+
+
+# ---------------------------------------------------------------------------
+# contents overlay
+# ---------------------------------------------------------------------------
+
+
+def _carrier_text(raw: dict, **kwargs) -> dict:
+    parcel = normalize_parcel(raw, **kwargs)
+    parcel["contents"] = "Carrier text"
+    return parcel
+
+
+async def test_user_contents_overlays_the_carrier_value(hass):
+    entry = _entry()
+    entry.add_to_hass(hass)
+    client = AsyncMock()
+    client.async_get_parcels.return_value = [active_sample()]
+    coordinator = RoyalMailCoordinator(hass, client, entry)
+
+    with patch(f"{COORDINATOR}.normalize_parcel", side_effect=_carrier_text):
+        data = await coordinator._async_update_data()
+        assert data[0]["contents"] == "Carrier text"
+
+        coordinator.contents_store.async_set(ACTIVE_CODE, "Running shoes")
+        data = await coordinator._async_update_data()
+        assert data[0]["contents"] == "Running shoes"
+
+        coordinator.contents_store.async_set(ACTIVE_CODE, None)
+        data = await coordinator._async_update_data()
+        assert data[0]["contents"] == "Carrier text"
+
+
+async def test_user_contents_reaches_the_delivered_list_and_events(hass):
+    entry = _entry()
+    entry.add_to_hass(hass)
+    client = AsyncMock()
+    coordinator = RoyalMailCoordinator(hass, client, entry)
+    coordinator.contents_store.async_set(ACTIVE_CODE, "Running shoes")
+    delivered = []
+    hass.bus.async_listen(f"{DOMAIN}_parcel_delivered", lambda e: delivered.append(e))
+
+    client.async_get_parcels.return_value = [active_sample(ACTIVE_CODE)]
+    await coordinator._async_update_data()
+    client.async_get_parcels.return_value = [delivered_sample(ACTIVE_CODE)]
+    await coordinator._async_update_data()
+    await hass.async_block_till_done()
+
+    assert coordinator.delivered[0]["contents"] == "Running shoes"
+    assert delivered[0].data["contents"] == "Running shoes"
+
+
+async def test_a_parcel_without_a_barcode_gets_no_user_contents(hass):
+    entry = _entry()
+    entry.add_to_hass(hass)
+    client = AsyncMock()
+    sample = active_sample()
+    del sample["mailPieceId"]
+    client.async_get_parcels.return_value = [sample]
+    coordinator = RoyalMailCoordinator(hass, client, entry)
+
+    data = await coordinator._async_update_data()
+
+    assert data[0]["contents"] is None

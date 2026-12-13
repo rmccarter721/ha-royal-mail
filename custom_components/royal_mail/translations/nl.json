@@ -4,7 +4,7 @@
     "step": {
       "user": {
         "title": "Royal Mail instellen",
-        "description": "Sign in with the account you use on the Royal Mail website or app. Your parcels are read from that account. If Royal Mail refuses sign-ins from your connection (bot protection), request a \"forgotten password\" email on royalmail.com and paste its link here without opening it — it signs in once, no password change.",
+        "description": "Meld u aan met het account van de Royal Mail-website of -app. Uw pakketten worden uit dat account gelezen. Als Royal Mail aanmeldingen vanaf uw verbinding weigert (botbescherming), vraagt u op royalmail.com een e-mail voor vergeten wachtwoord aan en plakt u de link hier zonder deze te openen. Royal Mail laat u via die link een nieuw wachtwoord kiezen, dus het wachtwoord dat u hier invult wordt uw Royal Mail-wachtwoord.",
         "data": {
           "email": "E-mailadres",
           "password": "Wachtwoord",

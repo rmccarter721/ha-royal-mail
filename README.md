@@ -75,7 +75,7 @@ Copy `custom_components/royal_mail` into your `config/custom_components/` folder
 
 Add the integration via **Settings → Devices & Services → Add Integration → Royal Mail** and sign in with your Royal Mail account email and password.
 
-If Royal Mail's bot protection refuses sign-ins from your connection (the form reports a refusal), use the **one-time login link** instead: request a "forgotten password" email on royalmail.com, copy the link from that email **without opening it**, and paste it into the *One-time login link* field. Opening the link in your browser would use it up — Home Assistant needs to follow it itself. It signs you in once (no password is changed), and the session is saved so restarts don't repeat this. When the saved session eventually expires, sign in normally again or paste a fresh link.
+If Royal Mail's bot protection refuses sign-ins from your connection (the form reports a refusal), use the **one-time login link** instead: request a "forgotten password" email on royalmail.com, copy the link from that email **without opening it**, and paste it into the *One-time login link* field. Opening the link in your browser would use it up — Home Assistant needs to follow it itself. Royal Mail's reset flow asks you to set a new password, so **the password you enter in this form becomes your Royal Mail password**. The session is saved, so restarts don't repeat this. When the saved session eventually expires, sign in normally again or paste a fresh link.
 
 Advanced alternative: paste your browser's **session cookie** (developer tools → Application → Cookies → `https://www.royalmail.com` → the cookie whose name starts with `SSESS`, as `name=value`). Both routes read your account without ever posting the login form.
 

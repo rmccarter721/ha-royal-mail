@@ -115,7 +115,7 @@ class RoyalMailConfigFlow(ConfigFlow, domain=DOMAIN):
         if login_link:
             client = RoyalMailApiClient(email, password)
             try:
-                await client.async_verify_login_link(login_link)
+                await client.async_verify_login_link(login_link, password)
                 return client.state
             finally:
                 await client.async_close()

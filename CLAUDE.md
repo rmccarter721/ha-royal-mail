@@ -83,14 +83,17 @@ build.
 - **Flagged connections sign in without the form.** When the edge refuses
   POSTs to `/login` (it refuses every variant, and `/user/login` is a mere
   redirect that never processes the form), the flow accepts the **one-time
-  login link** from the site's "forgotten password" email — Drupal's
-  one-time login grants the session through GETs only, the same
-  paste-the-magic-link pattern DPD UK uses. `async_verify_login_link()`
-  follows it (and the confirm page's `user/reset/…/login` href if there is
-  one), and the flow persists the resulting session as `CONF_SESSION` so
-  setup resumes it instead of signing in again. The session cookie
-  (`async_verify_session_cookie()`) is the advanced fallback. Both are
-  GET-only by design; a used link is a distinct `invalid_link` error.
+  login link** from the site's "forgotten password" email. Royal Mail's
+  reset chain is: confirm form (`user_pass_reset`, op "Set password") → a
+  session-bound `/register/set-password/<token>` page → submitting the new
+  password signs the session in. `async_verify_login_link()` walks all
+  three steps on one session and sets the account password to the one
+  typed in the flow (documented in the form); the typed password never
+  rides with the first step. Only the reset-path POSTs are used — never
+  the refused `/login` form — and the flow persists the resulting session
+  as `CONF_SESSION` so setup resumes it instead of signing in again. The
+  session cookie (`async_verify_session_cookie()`) is the advanced
+  fallback; a used link is a distinct `invalid_link` error.
 - **The session is cached in the config entry, and setup resumes it.**
   `CONF_SESSION` (cookies, JWT, API config, login backoff) is written back by
   the coordinator's `_async_save_session` only when one of `jwt`,

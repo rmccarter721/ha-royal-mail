@@ -1075,21 +1075,42 @@ async def test_the_login_form_is_posted_to_the_drupal_route():
 
 
 # ---------------------------------------------------------------------------
-# one-time login link
+# one-time "forgotten password" link
 # ---------------------------------------------------------------------------
 
+CONFIRM_PAGE = (
+    '<form action="/user/reset/12/1760000000/tok" method="post">'
+    '<input type="hidden" name="form_build_id" value="form-c1" />'
+    '<input type="hidden" name="form_id" value="user_pass_reset" />'
+    '<input type="submit" name="op" value="Set password" />'
+    "</form>"
+)
+SET_PW_PAGE = (
+    '<form action="/register/set-password/tok123" method="post">'
+    '<input type="hidden" name="form_build_id" value="form-c2" />'
+    '<input type="hidden" name="form_id" value="rml_set_password" />'
+    '<input type="password" name="pass[pass1]" />'
+    '<input type="password" name="pass[pass2]" />'
+    '<input type="submit" name="op" value="Save" />'
+    "</form>"
+)
 
-def _reset_page(target: str) -> str:
-    return f'<a href="{target}">Log in</a>'
 
-
-async def test_a_direct_one_time_link_signs_in_with_gets_only():
-    session = FakeSession()
+def _queue_reset_flow(session: FakeSession, *, sign_in=True) -> None:
+    """The whole reset chain: confirm, set-password, then API config + token."""
     session.route(
-        "GET",
-        "user/reset/12/1760000000/token/login",
+        "GET", "user/reset/12/1760000000/tok/1", FakeResponse(200, CONFIRM_PAGE)
+    )
+    session.route(
+        "POST",
+        "user/reset/12/1760000000/tok",
+        FakeResponse(200, SET_PW_PAGE),
+    )
+    session.route(
+        "POST",
+        "register/set-password/tok123",
         FakeResponse(302, "", url=f"{WEB}/user"),
-        cookie=("SSESSabc", "session-value"),
+        cookie=("SSESSreal", "real-session") if sign_in else None,
     )
     session.route(
         "GET",
@@ -1101,50 +1122,92 @@ async def test_a_direct_one_time_link_signs_in_with_gets_only():
         f"{WEB}/user-data/jwt-token",
         FakeResponse(200, json.dumps({"jwt_token": _jwt()})),
     )
+
+
+async def test_reset_link_sets_the_password_and_signs_in():
+    """The flow completes both steps with GETs plus the two reset POSTs —
+    the refused /login form is never posted."""
+    session = FakeSession()
+    _queue_reset_flow(session)
     client = RoyalMailApiClient(EMAIL, PASSWORD, session=session)
 
     assert await client.async_verify_login_link(
-        f"{WEB}/user/reset/12/1760000000/token/login"
+        f"{WEB}/user/reset/12/1760000000/tok/1", PASSWORD
     ) == {"userId": "user-1", "email": EMAIL}
-    assert not any(call[0] == "POST" for call in session.calls)
+
+    posts = [call for call in session.calls if call[0] == "POST"]
+    assert [call[1] for call in posts] == [
+        f"{WEB}/user/reset/12/1760000000/tok",
+        f"{WEB}/register/set-password/tok123",
+    ]
+    assert not any("/login" in call[1] for call in posts)
+    # the typed password rides only with the set-password step
+    assert posts[0][3] == {
+        "form_build_id": "form-c1",
+        "form_id": "user_pass_reset",
+        "op": "Set password",
+    }
+    assert posts[1][3]["pass[pass1]"] == PASSWORD
+    assert posts[1][3]["pass[pass2]"] == PASSWORD
+    assert posts[1][3]["form_build_id"] == "form-c2"
 
 
-async def test_a_confirm_page_link_is_followed():
-    """The emailed URL shows a confirm page; its button carries the login."""
+async def test_a_used_link_without_a_confirm_form_is_an_auth_error():
     session = FakeSession()
     session.route(
-        "GET",
-        "user/reset/12/1760000000/token",
-        FakeResponse(200, _reset_page(f"{WEB}/user/reset/12/1760000000/token/login")),
-    )
-    session.route(
-        "GET",
-        "user/reset/12/1760000000/token/login",
-        FakeResponse(302, "", url=f"{WEB}/user"),
-        cookie=("SSESSabc", "session-value"),
-    )
-    session.route(
-        "GET",
-        "spalp/rml_track_and_trace/json",
-        FakeResponse(200, json.dumps(CONFIG_PAYLOAD)),
-    )
-    session.route(
-        "GET",
-        f"{WEB}/user-data/jwt-token",
-        FakeResponse(200, json.dumps({"jwt_token": _jwt()})),
+        "GET", "user/reset/12/1760000000/tok/1", FakeResponse(200, "<p>No form.</p>")
     )
     client = RoyalMailApiClient(EMAIL, PASSWORD, session=session)
+    with pytest.raises(RoyalMailAuthError):
+        await client.async_verify_login_link(
+            f"{WEB}/user/reset/12/1760000000/tok/1", PASSWORD
+        )
+    assert session.calls and session.calls[0][0] == "GET"
 
-    assert await client.async_verify_login_link(
-        f"{WEB}/user/reset/12/1760000000/token"
-    ) == {"userId": "user-1", "email": EMAIL}
-    assert not any(call[0] == "POST" for call in session.calls)
+
+async def test_a_confirm_page_without_a_password_form_is_an_auth_error():
+    """The confirm step worked but no set-password page followed."""
+    session = FakeSession()
+    session.route(
+        "GET", "user/reset/12/1760000000/tok/1", FakeResponse(200, CONFIRM_PAGE)
+    )
+    session.route(
+        "POST",
+        "user/reset/12/1760000000/tok",
+        FakeResponse(200, "<p>Nothing here.</p>"),
+    )
+    client = RoyalMailApiClient(EMAIL, PASSWORD, session=session)
+    with pytest.raises(RoyalMailAuthError):
+        await client.async_verify_login_link(
+            f"{WEB}/user/reset/12/1760000000/tok/1", PASSWORD
+        )
+
+
+async def test_a_set_password_refusal_is_an_auth_error():
+    """Royal Mail rejected the chosen password — surfaced as invalid_link."""
+    session = FakeSession()
+    session.route(
+        "GET", "user/reset/12/1760000000/tok/1", FakeResponse(200, CONFIRM_PAGE)
+    )
+    session.route(
+        "POST", "user/reset/12/1760000000/tok", FakeResponse(200, SET_PW_PAGE)
+    )
+    session.route(
+        "POST",
+        "register/set-password/tok123",
+        FakeResponse(200, "<p>Password does not meet our rules.</p>"),
+    )
+    client = RoyalMailApiClient(EMAIL, PASSWORD, session=session)
+    with pytest.raises(RoyalMailAuthError):
+        await client.async_verify_login_link(
+            f"{WEB}/user/reset/12/1760000000/tok/1", PASSWORD
+        )
 
 
 @pytest.mark.parametrize(
     "link",
     [
-        "https://example.test/user/reset/1/2/3/login",
+        "https://example.test/user/reset/1/2/3/1",
         "not a link",
     ],
 )
@@ -1152,20 +1215,8 @@ async def test_a_foreign_or_malformed_link_is_rejected(link):
     session = FakeSession()
     client = RoyalMailApiClient(EMAIL, PASSWORD, session=session)
     with pytest.raises(ValueError):
-        await client.async_verify_login_link(link)
+        await client.async_verify_login_link(link, PASSWORD)
     assert session.calls == []
-
-
-async def test_a_used_one_time_link_is_an_auth_error():
-    session = FakeSession()
-    session.route(
-        "GET",
-        "user/reset/12/1760000000/token",
-        FakeResponse(200, "<p>This link has already been used.</p>"),
-    )
-    client = RoyalMailApiClient(EMAIL, PASSWORD, session=session)
-    with pytest.raises(RoyalMailAuthError):
-        await client.async_verify_login_link(f"{WEB}/user/reset/12/1760000000/token")
 
 
 async def test_a_broken_one_time_link_is_an_api_error():
@@ -1173,59 +1224,4 @@ async def test_a_broken_one_time_link_is_an_api_error():
     session.route("GET", "user/reset", FakeResponse(404, "gone"))
     client = RoyalMailApiClient(EMAIL, PASSWORD, session=session)
     with pytest.raises(RoyalMailApiError):
-        await client.async_verify_login_link(f"{WEB}/user/reset/12/1/tok/login")
-
-
-async def test_an_anonymous_session_cookie_does_not_skip_the_confirm_page():
-    """Drupal hands anonymous visitors an SSESS-named cookie too; the link
-    flow must still follow the confirm page's one-time login button."""
-    session = FakeSession()
-    session.route(
-        "GET",
-        "user/reset/12/1760000000/token",
-        FakeResponse(200, _reset_page(f"{WEB}/user/reset/12/1760000000/token/login")),
-        cookie=("SSESSanon", "anonymous-session"),
-    )
-    session.route(
-        "GET",
-        "user/reset/12/1760000000/token/login",
-        FakeResponse(302, "", url=f"{WEB}/user"),
-        cookie=("SSESSabc", "session-value"),
-    )
-    session.route(
-        "GET",
-        "spalp/rml_track_and_trace/json",
-        FakeResponse(200, json.dumps(CONFIG_PAYLOAD)),
-    )
-    session.route(
-        "GET",
-        f"{WEB}/user-data/jwt-token",
-        FakeResponse(200, json.dumps({"jwt_token": _jwt()})),
-    )
-    client = RoyalMailApiClient(EMAIL, PASSWORD, session=session)
-
-    assert await client.async_verify_login_link(
-        f"{WEB}/user/reset/12/1760000000/token"
-    ) == {"userId": "user-1", "email": EMAIL}
-
-
-async def test_a_used_link_with_a_stray_session_cookie_is_an_auth_error():
-    """An anonymous cookie plus an expired link must surface as invalid_link,
-    not as a connection error, when the token endpoint refuses us."""
-    session = FakeSession()
-    session.route(
-        "GET",
-        "user/reset/12/1760000000/token",
-        FakeResponse(200, "<p>This link is no longer valid.</p>"),
-        cookie=("SSESSanon", "anonymous-session"),
-    )
-    session.route(
-        "GET",
-        "spalp/rml_track_and_trace/json",
-        FakeResponse(200, json.dumps(CONFIG_PAYLOAD)),
-    )
-    session.route("GET", f"{WEB}/user-data/jwt-token", FakeResponse(403, "no"))
-    client = RoyalMailApiClient(EMAIL, PASSWORD, session=session)
-
-    with pytest.raises(RoyalMailAuthError):
-        await client.async_verify_login_link(f"{WEB}/user/reset/12/1760000000/token")
+        await client.async_verify_login_link(f"{WEB}/user/reset/12/1/tok/1", PASSWORD)

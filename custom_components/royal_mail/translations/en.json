@@ -4,7 +4,7 @@
     "step": {
       "user": {
         "title": "Set up Royal Mail",
-        "description": "Sign in with the account you use on the Royal Mail website or app. Your parcels are read from that account. If Royal Mail refuses sign-ins from your connection (bot protection), request a \"forgotten password\" email on royalmail.com and paste its link here without opening it — it signs in once, no password change.",
+        "description": "Sign in with the account you use on the Royal Mail website or app. Your parcels are read from that account. If Royal Mail refuses sign-ins from your connection (bot protection), request a \"forgotten password\" email on royalmail.com and paste its link here without opening it. Royal Mail makes you choose a new password through that link, so the password you enter in this form becomes your Royal Mail password.",
         "data": {
           "email": "E-mail address",
           "password": "Password",

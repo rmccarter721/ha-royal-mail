@@ -343,12 +343,18 @@ class RoyalMailApiClient:
             raise RoyalMailAuthError("Royal Mail rejected the session cookie") from err
         return {"userId": self.user_id, "email": self._email}
 
-    async def async_verify_login_link(self, link_url: str) -> dict[str, Any]:
-        """Sign in through a one-time password-reset link (GETs only).
+    async def async_verify_login_link(
+        self, link_url: str, password: str
+    ) -> dict[str, Any]:
+        """Sign in through a one-time "forgotten password" link.
 
-        Drupal's one-time login grants a session without posting the login
-        form, so it works even while the edge refuses POSTs to ``/login``.
-        The link must be pasted unopened: it signs in exactly once.
+        Royal Mail's reset flow never posts the login form (which the edge
+        refuses for flagged connections): the emailed link opens a confirm
+        page whose "Set password" form redirects to a session-bound
+        set-password page, and submitting that page sets the account
+        password to ``password`` and signs this session in. Nothing is
+        changed until the final step, so a link whose earlier steps fail
+        stays usable.
         """
         host = urlsplit(link_url).hostname or ""
         if host != "royalmail.com" and not host.endswith(".royalmail.com"):
@@ -359,29 +365,64 @@ class RoyalMailApiClient:
                 f"one-time login link returned HTTP {page.status_code}",
                 status_code=page.status_code,
             )
-        # The emailed link often shows a confirm page whose button carries
-        # the one-time login route; always follow it when present. An
-        # anonymous visitor already holds an SSESS-named session cookie, so
-        # the jar alone proves nothing here — the token endpoint is the
-        # ground truth.
-        match = re.search(r'href="([^"]*user/reset/[^"]*/login[^"]*)"', page.text)
-        if match:
-            await self._request(
-                "GET", urljoin(WEB_URL, match.group(1)), headers=_page_headers()
+        # Step 1: the confirm page's "Set password" form.
+        form = _form_by_id(page.text, "user_pass_reset")
+        if form is None:
+            raise RoyalMailAuthError(
+                "the link did not open a Royal Mail password-reset page"
             )
-        if not self._has_web_session():
-            _LOGGER.warning(
-                "One-time login link opened but granted no session "
-                "(reset page: confirm-button=%s)", match is not None
+        data, action = _form_fields(form)
+        confirm = await self._request(
+            "POST",
+            urljoin(WEB_URL, action),
+            data=data,
+            headers={**_page_headers(), "Origin": WEB_URL, "Referer": str(page.url)},
+        )
+        if confirm.status_code >= 400:
+            raise RoyalMailApiError(
+                f"the reset confirm step returned HTTP {confirm.status_code}",
+                status_code=confirm.status_code,
             )
-            raise RoyalMailAuthError("the one-time link did not sign us in")
+        # Step 2: the session-bound set-password page.
+        form = _password_form(confirm.text)
+        if form is None:
+            if self._has_web_session():
+                _LOGGER.debug("Reset flow signed in without a password form")
+            else:
+                _LOGGER.warning("Reset confirm done but no set-password form followed")
+                raise RoyalMailAuthError("the one-time link did not sign us in")
+        else:
+            data, action = _form_fields(form, fill_password=password)
+            submitted = await self._request(
+                "POST",
+                urljoin(WEB_URL, action),
+                data=data,
+                headers={
+                    **_page_headers(),
+                    "Origin": WEB_URL,
+                    "Referer": str(confirm.url),
+                },
+            )
+            if submitted.status_code >= 400:
+                raise RoyalMailApiError(
+                    f"the set-password step returned HTTP {submitted.status_code}",
+                    status_code=submitted.status_code,
+                )
+            if not self._has_web_session():
+                _LOGGER.warning(
+                    "Set-password page answered but granted no session: %s",
+                    _page_message(submitted.text),
+                )
+                raise RoyalMailAuthError(
+                    "setting the password did not sign us in "
+                    "(check the password meets Royal Mail's rules)"
+                )
         try:
             await self._async_load_config(force=True)
             await self._mint_token()
         except _SessionExpired as err:
             _LOGGER.warning(
-                "One-time login link arrived with a session the token "
-                "endpoint refused (%s)", err
+                "Reset flow arrived with a session the token endpoint refused (%s)", err
             )
             raise RoyalMailAuthError("the one-time link's session was refused") from err
         return {"userId": self.user_id, "email": self._email}
@@ -755,6 +796,62 @@ def _https_url(value: str) -> str:
     if urlsplit(url).scheme != "https":
         raise ValueError("insecure base URL")
     return url
+
+
+def _page_message(text: str, limit: int = 200) -> str:
+    """A page's visible text, tags and scripts stripped — for warnings only."""
+    clean = re.sub(r"<script.*?</script>", " ", text or "", flags=re.DOTALL)
+    clean = re.sub(r"<[^>]+>", " ", clean)
+    clean = re.sub(r"\s+", " ", clean).strip()
+    return clean[:limit]
+
+
+def _form_by_id(text: str, form_id: str) -> str | None:
+    """Return the ``<form>`` element whose hidden form_id is ``form_id``."""
+    for start in (m.start() for m in re.finditer(r"<form", text)):
+        end = text.find("</form>", start)
+        form = text[start : end if end > 0 else start + 4000]
+        if re.search(rf'name="form_id" value="{re.escape(form_id)}"', form):
+            return form
+    return None
+
+
+def _password_form(text: str) -> str | None:
+    """Return the ``<form>`` element that carries password inputs."""
+    for start in (m.start() for m in re.finditer(r"<form", text)):
+        end = text.find("</form>", start)
+        form = text[start : end if end > 0 else start + 4000]
+        if 'type="password"' in form:
+            return form
+    return None
+
+
+def _form_fields(
+    form: str, fill_password: str | None = None
+) -> tuple[dict[str, str], str]:
+    """A form's hidden-field values (plus its submit ``op``) and its action.
+
+    With ``fill_password`` every password input gets that value, which covers
+    both ``pass[pass1]``/``pass[pass2]`` pairs and single-field forms.
+    """
+    data: dict[str, str] = dict(
+        re.findall(r'<input[^>]*name="([^"]+)"[^>]*value="([^"]*)"', form)
+    )
+    for name in re.findall(r'<input[^>]*name="([^"]+)"', form):
+        data.setdefault(name, "")
+    if fill_password is not None:
+        for name in re.findall(r'<input[^>]*type="password"[^>]*name="([^"]+)"', form):
+            data[name] = fill_password
+        # some layouts pair password inputs without type markers
+        for name in re.findall(
+            r'name="((?:pass|password)[^"\]]*(?:\[[^\]]*\])?)"', form
+        ):
+            data[name] = fill_password
+    op = re.search(r'name="op"[^>]*value="([^"]*)"', form)
+    if op:
+        data["op"] = op.group(1)
+    action = re.search(r'action="([^"]*)"', form)
+    return data, (action.group(1) if action else "")
 
 
 def _page_headers() -> dict[str, str]:

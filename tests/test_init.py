@@ -31,7 +31,7 @@ async def test_setup_and_unload(hass):
     entry.add_to_hass(hass)
 
     with (
-        patch(f"{CLIENT}.async_login", new=AsyncMock(return_value={})),
+        patch(f"{CLIENT}.async_resume_session", new=AsyncMock(return_value={})),
         patch(
             f"{CLIENT}.async_get_parcels",
             new=AsyncMock(return_value=[active_sample()]),
@@ -42,7 +42,7 @@ async def test_setup_and_unload(hass):
 
     assert entry.state is ConfigEntryState.LOADED
 
-    incoming = hass.states.get("sensor.royal_mail_user_example_test_incoming_parcels")
+    incoming = hass.states.get("sensor.royal_mail_incoming_parcels")
     assert incoming is not None
     assert incoming.state == "1"
 
@@ -56,7 +56,7 @@ async def test_rejected_credentials_start_reauth(hass):
     entry.add_to_hass(hass)
 
     with patch(
-        f"{CLIENT}.async_login",
+        f"{CLIENT}.async_resume_session",
         new=AsyncMock(side_effect=RoyalMailAuthError("HTTP 401")),
     ):
         assert not await hass.config_entries.async_setup(entry.entry_id)
@@ -78,7 +78,7 @@ async def test_outage_retries_instead_of_reauth(hass, error):
     entry = _entry()
     entry.add_to_hass(hass)
 
-    with patch(f"{CLIENT}.async_login", new=AsyncMock(side_effect=error)):
+    with patch(f"{CLIENT}.async_resume_session", new=AsyncMock(side_effect=error)):
         assert not await hass.config_entries.async_setup(entry.entry_id)
         await hass.async_block_till_done()
 
@@ -96,7 +96,7 @@ async def test_setup_retries_when_first_refresh_fails(hass):
     entry.add_to_hass(hass)
 
     with (
-        patch(f"{CLIENT}.async_login", new=AsyncMock(return_value={})),
+        patch(f"{CLIENT}.async_resume_session", new=AsyncMock(return_value={})),
         patch(
             f"{CLIENT}.async_get_parcels",
             new=AsyncMock(side_effect=RoyalMailApiError("HTTP 503")),
@@ -115,7 +115,7 @@ async def test_failed_platform_setup_closes_the_session(hass):
     entry.add_to_hass(hass)
 
     with (
-        patch(f"{CLIENT}.async_login", new=AsyncMock(return_value={})),
+        patch(f"{CLIENT}.async_resume_session", new=AsyncMock(return_value={})),
         patch(
             f"{CLIENT}.async_get_parcels",
             new=AsyncMock(return_value=[active_sample()]),
@@ -141,7 +141,7 @@ async def test_per_parcel_sensor_spawn_and_remove(hass):
 
     parcels = AsyncMock(return_value=[active_sample()])
     with (
-        patch(f"{CLIENT}.async_login", new=AsyncMock(return_value={})),
+        patch(f"{CLIENT}.async_resume_session", new=AsyncMock(return_value={})),
         patch(f"{CLIENT}.async_get_parcels", new=parcels),
     ):
         assert await hass.config_entries.async_setup(entry.entry_id)
@@ -167,3 +167,30 @@ async def test_per_parcel_sensor_spawn_and_remove(hass):
             )
             is None
         )
+
+
+async def test_setup_resumes_the_saved_session_without_a_login(hass):
+    """Setup must not burn a login when the saved session still works.
+
+    Royal Mail blocks repeated logins, so a restart/reload resumes the
+    cached session; the login form is only posted when it has expired.
+    """
+    entry = _entry()
+    entry.add_to_hass(hass)
+
+    resume = AsyncMock(return_value={"userId": "user-1", "email": EMAIL})
+    login = AsyncMock(side_effect=AssertionError("login form must not be posted"))
+    with (
+        patch(f"{CLIENT}.async_resume_session", new=resume),
+        patch(f"{CLIENT}.async_login", new=login),
+        patch(
+            f"{CLIENT}.async_get_parcels",
+            new=AsyncMock(return_value=[active_sample()]),
+        ),
+    ):
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+
+    assert entry.state is ConfigEntryState.LOADED
+    resume.assert_awaited_once()
+    login.assert_not_awaited()

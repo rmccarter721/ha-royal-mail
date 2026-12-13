@@ -11,6 +11,7 @@ from zoneinfo import ZoneInfo
 import pytest
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
+from custom_components.royal_mail import parcels as parcels_module
 from custom_components.royal_mail.const import (
     CAPABILITIES,
     CONF_DELIVERED_FILTER_AMOUNT,
@@ -36,6 +37,7 @@ from custom_components.royal_mail.parcels import (
 )
 
 from .payloads import (
+    ACTIVE_CODE,
     DELIVERED_CODE,
     active_sample,
     delivered_sample,
@@ -244,8 +246,10 @@ def test_capabilities_match_what_normalize_parcel_actually_returns():
         assert delivered["dimensions"] is not None
     if "delivery_window" in CAPABILITIES:
         assert active["planned_from"] is not None or active["planned_to"] is not None
-    if "pickup_point" in CAPABILITIES:
-        assert pickup["pickup_point"] is not None
+    # pickup_point is pending: never populated until a real parcel confirms
+    # the location field names the collection point.
+    assert "pickup_point" in PENDING_CAPABILITIES
+    assert pickup["pickup_point"] is None
     if "url" in CAPABILITIES:
         assert delivered["url"] is not None
     if "history" in CAPABILITIES:
@@ -278,11 +282,11 @@ def test_normalize_delivered_parcel():
     assert parcel["contents"] is None
 
 
-def test_normalize_history_is_opt_in():
-    """The summary carries only the latest event, so an empty history is all
-    this carrier can report when the option is on."""
+def test_normalize_history_stays_none():
+    """The summary carries only the latest event and the client sets no
+    events, so there is no history to report even when the option is on."""
     parcel = normalize_parcel(delivered_sample(), include_history=True)
-    assert parcel["history"] == []
+    assert parcel["history"] is None
 
 
 def test_normalize_active_parcel():
@@ -297,7 +301,7 @@ def test_normalize_pickup_parcel():
     parcel = normalize_parcel(pickup_sample())
     assert parcel["status"] == ParcelStatus.AT_PICKUP_POINT
     assert parcel["pickup"] is True
-    assert parcel["pickup_point"] == "Example Post Office"
+    assert parcel["pickup_point"] is None  # pending confirmation
 
 
 def test_normalize_keeps_pickup_after_collection():
@@ -307,7 +311,7 @@ def test_normalize_keeps_pickup_after_collection():
     parcel = normalize_parcel(raw)
     assert parcel["delivered"] is True
     assert parcel["pickup"] is True
-    assert parcel["pickup_point"] == "Example Post Office"
+    assert parcel["pickup_point"] is None  # pending confirmation
 
 
 def test_normalize_priority_category_beats_the_event_code():
@@ -523,3 +527,37 @@ def test_is_pickup_sources():
     assert is_pickup(None, ParcelStatus.DELIVERED, [None, ParcelStatus.AT_PICKUP_POINT])
     assert is_pickup(False, ParcelStatus.IN_TRANSIT, [ParcelStatus.IN_TRANSIT]) is False
     assert is_pickup(None, ParcelStatus.DELIVERED) is False
+
+
+def test_normalize_collected_by_category_keeps_pickup():
+    """A "Collected" category with no mapped event code is still a pickup
+    parcel: the category fallback must not drop ``pickup``."""
+    raw = pickup_sample()
+    raw["summary"]["lastEventCode"] = None
+    raw["summary"]["statusCategory"] = "Collected"
+    parcel = normalize_parcel(raw)
+    assert parcel["status"] == ParcelStatus.DELIVERED
+    assert parcel["delivered"] is True
+    assert parcel["pickup"] is True
+    assert parcel["pickup_point"] is None
+
+
+def test_unconfirmed_pickup_mapping_warns_once_without_values(caplog):
+    """Pre-1.0 guessed mappings log one warning per session, values-free."""
+    parcels_module._assumptions_logged.clear()
+    raw = pickup_sample()
+    with caplog.at_level("WARNING", logger="custom_components.royal_mail.parcels"):
+        normalize_parcel(raw)
+        normalize_parcel(raw)
+    assert caplog.text.count("Unconfirmed Royal Mail mapping") == 1
+    assert "Example Post Office" not in caplog.text
+    assert ACTIVE_CODE not in caplog.text
+
+
+def test_unparseable_timestamp_warns_once(caplog):
+    parcels_module._assumptions_logged.clear()
+    with caplog.at_level("WARNING", logger="custom_components.royal_mail.parcels"):
+        assert parse_iso("not-a-date") is None
+        assert parse_iso("also-not-a-date") is None
+    assert caplog.text.count("unparseable timestamp shape") == 1
+    assert "not-a-date" not in caplog.text

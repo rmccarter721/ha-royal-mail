@@ -92,7 +92,7 @@ class RoyalMailConfigFlow(ConfigFlow, domain=DOMAIN):
             except RoyalMailApiError as err:
                 errors["base"] = _error_key(err)
             else:
-                await self.async_set_unique_id(email)
+                await self.async_set_unique_id(email.strip().lower())
                 self._abort_if_unique_id_configured()
                 return self.async_create_entry(
                     title=email,
@@ -118,6 +118,8 @@ class RoyalMailConfigFlow(ConfigFlow, domain=DOMAIN):
     ) -> ConfigFlowResult:
         """Ask for fresh credentials and update the existing entry."""
         errors: dict[str, str] = {}
+        reauth_entry = self._get_reauth_entry()
+        account = reauth_entry.data.get(CONF_EMAIL) or reauth_entry.title
 
         if user_input is not None:
             email = user_input[CONF_EMAIL]
@@ -131,14 +133,17 @@ class RoyalMailConfigFlow(ConfigFlow, domain=DOMAIN):
             else:
                 # Entering *another* account's credentials must abort rather
                 # than silently rebind this entry to a different account.
-                await self.async_set_unique_id(email)
+                await self.async_set_unique_id(email.strip().lower())
                 self._abort_if_unique_id_mismatch(reason="wrong_account")
                 return self.async_update_reload_and_abort(
                     self._get_reauth_entry(), data_updates=dict(user_input)
                 )
 
         return self.async_show_form(
-            step_id="reauth_confirm", data_schema=_USER_SCHEMA, errors=errors
+            step_id="reauth_confirm",
+            data_schema=_USER_SCHEMA,
+            errors=errors,
+            description_placeholders={"account": account},
         )
 
 

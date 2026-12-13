@@ -48,7 +48,7 @@ async def _setup(
     parcels = [active_sample()] if parcels is None else parcels
     entry.add_to_hass(hass)
     with (
-        patch(f"{CLIENT}.async_login", new=AsyncMock(return_value={})),
+        patch(f"{CLIENT}.async_resume_session", new=AsyncMock(return_value={})),
         patch(
             f"{CLIENT}.async_get_parcels",
             new=AsyncMock(return_value=parcels),
@@ -200,7 +200,7 @@ async def test_a_stored_value_survives_a_restart_of_the_entry(hass, hass_storage
 
 async def _setup_again(hass, entry: MockConfigEntry) -> None:
     with (
-        patch(f"{CLIENT}.async_login", new=AsyncMock(return_value={})),
+        patch(f"{CLIENT}.async_resume_session", new=AsyncMock(return_value={})),
         patch(
             f"{CLIENT}.async_get_parcels",
             new=AsyncMock(return_value=[active_sample()]),

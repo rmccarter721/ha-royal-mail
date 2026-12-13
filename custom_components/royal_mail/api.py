@@ -34,6 +34,8 @@ from urllib.parse import quote, urlsplit
 from curl_cffi import CurlError
 from curl_cffi.requests import AsyncSession, Response
 
+from .const import NEW_ISSUE_URL
+
 _LOGGER = logging.getLogger(__name__)
 
 # curl_cffi types the method as a literal; the client only ever sends GET and POST.
@@ -67,6 +69,56 @@ LOGIN_BACKOFF_MAX = 4 * 3600
 _FORM_BUILD_ID = re.compile(r'name="form_build_id"\s+value="([^"]+)"')
 _RATE_LIMIT_MARKERS = ("experiencing technical issues", "temporarily blocked")
 _CLIENT_ID_MARKERS = ("client id", "not registered to plan")
+
+# Keys Royal Mail is known to send, per payload. Shapes are pre-1.0-guessed
+# (no real parcel followed yet), so a new key warns once per HA session —
+# key names only, never values, which may identify a parcel or a person.
+_KNOWN_HISTORY_KEYS = frozenset({"jwt", "mpDetails"})
+_KNOWN_DETAIL_KEYS = frozenset({"mailPieceId", "alias", "lastAccessedTimestamp"})
+_KNOWN_SUMMARY_LIST_KEYS = frozenset({"mailPieces"})
+_KNOWN_SUMMARY_ITEM_KEYS = frozenset(
+    {"mailPieceId", "status", "carrierShortName", "carrierFullName", "summary"}
+)
+_KNOWN_SUMMARY_KEYS = frozenset(
+    {
+        "productId",
+        "productName",
+        "productDescription",
+        "originCountryName",
+        "destinationCountryName",
+        "lastEventCode",
+        "lastEventName",
+        "lastEventDateTime",
+        "lastEventLocationName",
+        "statusCategory",
+        "statusDescription",
+        "summaryLine",
+        "detailedStatusCategory",
+    }
+)
+_shapes_logged: set[str] = set()
+
+
+def _warn_once(key: str, detail: str, *args: object) -> None:
+    """Log one WARNING per unseen reply shape, with the copy-paste issue link."""
+    if key in _shapes_logged:
+        return
+    _shapes_logged.add(key)
+    _LOGGER.warning(
+        "Unrecognised Royal Mail reply — help us support it. Open an issue "
+        "and paste this line: %s\n  %s",
+        NEW_ISSUE_URL,
+        detail % args,
+    )
+
+
+def _check_shape(label: str, payload: Any, known: frozenset[str]) -> None:
+    """Warn once about keys in ``payload`` this build has never seen."""
+    if not isinstance(payload, dict):
+        _warn_once(f"{label}:type", "%s reply is not an object", label)
+        return
+    if extra := sorted(set(payload) - known):
+        _warn_once(f"{label}:" + ",".join(extra), "new %s keys=%s", label, extra)
 
 
 class RoyalMailApiError(Exception):
@@ -207,17 +259,31 @@ class RoyalMailApiClient:
             raise RoyalMailApiError("signed in but could not get an API token") from err
         return {"userId": self.user_id, "email": self._email}
 
+    async def async_resume_session(self) -> dict[str, Any]:
+        """Resume the saved session, signing in only if it no longer works.
+
+        Setup uses this so a restart or reload does not burn a login: a
+        still-valid JWT is reused as-is and a live session cookie just mints
+        a fresh token; the login form is posted only when the saved session
+        has really expired.
+        """
+        await self._async_ensure_token()
+        return {"userId": self.user_id, "email": self._email}
+
     async def async_get_parcels(self) -> list[dict[str, Any]]:
         """Return every item in the account's tracked-items history."""
         for attempt in range(2):
             history = _json(
                 await self._api("GET", lambda c: c.history_url(self.user_id))
             )
+            _check_shape("history", history, _KNOWN_HISTORY_KEYS)
             details = [
                 detail
                 for detail in history.get("mpDetails") or []
                 if isinstance(detail, dict) and detail.get("mailPieceId")
             ]
+            for detail in details:
+                _check_shape("history item", detail, _KNOWN_DETAIL_KEYS)
             if not details:
                 return []
             # The history token expires within a minute, so ask straight away.
@@ -233,11 +299,16 @@ class RoyalMailApiClient:
                     attempt + 1,
                 )
                 continue
-            items = {
-                str(item["mailPieceId"]): item
-                for item in _json(response).get("mailPieces") or []
-                if isinstance(item, dict) and item.get("mailPieceId")
-            }
+            summary_list = _json(response)
+            _check_shape("summary", summary_list, _KNOWN_SUMMARY_LIST_KEYS)
+            items = {}
+            for item in summary_list.get("mailPieces") or []:
+                if not (isinstance(item, dict) and item.get("mailPieceId")):
+                    continue
+                _check_shape("summary item", item, _KNOWN_SUMMARY_ITEM_KEYS)
+                if isinstance(item.get("summary"), dict):
+                    _check_shape("summary detail", item["summary"], _KNOWN_SUMMARY_KEYS)
+                items[str(item["mailPieceId"])] = item
             return [
                 _merge_item(detail, items.get(str(detail["mailPieceId"])))
                 for detail in details

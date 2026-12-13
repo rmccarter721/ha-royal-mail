@@ -13,6 +13,8 @@
 
 A custom Home Assistant integration that tracks your [Royal Mail](https://www.royalmail.com) parcels in the UK. Sign in with your own Royal Mail account and every parcel it already knows about is imported automatically — Royal Mail's public tracking lookup needs a captcha, so the signed-in account is the only free way to read statuses automatically.
 
+> **Pre-1.0 (0.9.x):** this integration has not yet been followed end-to-end on a real parcel. A few mappings are therefore unconfirmed — notably pickup detection and the collection-point name — and log a one-shot warning with a link to report what you saw. Known gaps are listed under [Troubleshooting](#troubleshooting).
+
 ## Contents
 
 - [Features](#features)
@@ -195,6 +197,9 @@ logger:
 
 - **A parcel shows `unknown`** — Royal Mail has not scanned it yet (its summary is empty until the first scan), or the code is wrong. It will pick up automatically once scanned.
 - **A status logs "Unrecognised Royal Mail status"** — please [open an issue](https://github.com/rmccarter721/ha-royal-mail/issues/new?template=unrecognised_status.yml) with the logged line so the mapping can be extended.
+- **A log line says "Unconfirmed Royal Mail mapping"** — pre-1.0, a guessed mapping (pickup detection, category fallback, timestamp shape) has not been confirmed on a real parcel yet. Please [open an issue](https://github.com/rmccarter721/ha-royal-mail/issues/new?template=unrecognised_status.yml) with the logged line.
+- **No collection-point name yet** — a parcel collected from a Post Office shows as pickup with `pickup_point: null`. The summary's location is the last scan location, which may be a depot rather than the collection point, so the name is only reported once a real parcel confirms it (`pickup_point` is a pending capability).
+- **Outgoing parcels** — the tracked-items summary is treated as incoming-only: items you *sent* are not expected to appear. This has not been confirmed either way on a real account; please report it if you see outgoing items listed (or missing ones you expected).
 
 ## Related integrations
 

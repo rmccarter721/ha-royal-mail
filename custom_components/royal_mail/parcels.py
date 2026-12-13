@@ -28,22 +28,12 @@ from .const import (
     DEFAULT_DELIVERED_FILTER_AMOUNT,
     DEFAULT_DELIVERED_FILTER_TYPE,
     HISTORY_MAX_EVENTS,
+    NEW_ISSUE_URL,
     TRACKING_URL,
     ParcelStatus,
 )
 
 _LOGGER = logging.getLogger(__name__)
-
-# Where users report a status we do not map yet. Rewritten by the bootstrap
-# script; it must point at the carrier's own repo so the log line is
-# copy-pasteable straight into a new issue.
-#
-# The ``?template=`` parameter matters: without it the link opens a blank form,
-# and the report comes back missing the version and the log line we need.
-NEW_ISSUE_URL = (
-    "https://github.com/rmccarter721/ha-royal-mail/issues/new"
-    "?template=unrecognised_status.yml"
-)
 
 # Royal Mail's status vocabulary, mapped onto the contract.
 #
@@ -99,9 +89,32 @@ _CATEGORY_STATUSES: dict[str, ParcelStatus] = {
 # true once it has been collected.
 _PICKUP_CODES = frozenset({"EVNDA", "EVKLS", "EVPLA", "EVPLC", "EVPLF"})
 
+# Categories that likewise mean the route ends at a pickup point — notably
+# "Collected", which only arrives via the category fallback when the event
+# code is unmapped, so the code set alone would miss it.
+_PICKUP_CATEGORIES = frozenset({"collected"})
+
 # Status codes we have already warned about, so each unmapped one is logged
 # only once per HA session instead of on every poll.
 _unmapped_statuses_logged: set[str] = set()
+
+# Pre-1.0 assumptions not yet confirmed on a real parcel (guessed event-code
+# mapping, pickup inference, timestamp shapes). Each logs once per HA
+# session, structure only — never a parcel's values, which may identify it.
+_assumptions_logged: set[str] = set()
+
+
+def _warn_assumption(key: str, detail: str) -> None:
+    """Log an unconfirmed mapping assumption once, with the issue link."""
+    if key in _assumptions_logged:
+        return
+    _assumptions_logged.add(key)
+    _LOGGER.warning(
+        "Unconfirmed Royal Mail mapping — please report what you saw: %s\n  %s: %s",
+        NEW_ISSUE_URL,
+        key,
+        detail,
+    )
 
 
 def _warn_unmapped_status(code: str) -> None:
@@ -130,6 +143,11 @@ def map_parcel_status(code: str | None, category: str | None = None) -> ParcelSt
         return mapped
     if category_key:
         if (mapped := _CATEGORY_STATUSES.get(category_key)) is not None:
+            if code and code.upper() not in _EVENT_STATUSES:
+                _warn_assumption(
+                    "category_fallback",
+                    "status mapped from category; event code not in map",
+                )
             return mapped
         _warn_unmapped_status(f"{code or ''} / {category}")
         return ParcelStatus.UNKNOWN
@@ -165,6 +183,7 @@ def parse_iso(value: str | None) -> datetime | None:
     try:
         parsed = datetime.fromisoformat(str(value))
     except ValueError:
+        _warn_assumption("timestamp", "unparseable timestamp shape")
         return None
     if parsed.tzinfo is None:
         parsed = parsed.replace(tzinfo=UTC)
@@ -371,10 +390,20 @@ def normalize_parcel(raw: dict, *, include_history: bool = False) -> dict:
     if delivered and (moment := parse_iso(summary.get("lastEventDateTime"))):
         delivered_at = moment.isoformat()
 
+    code = (summary.get("lastEventCode") or "").upper()
+    category_key = (summary.get("statusCategory") or "").strip().lower()
     pickup = (
-        status is ParcelStatus.AT_PICKUP_POINT
-        or (summary.get("lastEventCode") or "").upper() in _PICKUP_CODES
+        is_pickup(None, status)
+        or code in _PICKUP_CODES
+        or category_key in _PICKUP_CATEGORIES
     )
+    if pickup:
+        # Guessed until a real collection parcel confirms it (pre-1.0); the
+        # point's name stays pending — see pickup_point below.
+        _warn_assumption(
+            "pickup",
+            "pickup inferred from event code/category; point name unconfirmed",
+        )
 
     return {
         "carrier": "Royal Mail",
@@ -395,14 +424,17 @@ def normalize_parcel(raw: dict, *, include_history: bool = False) -> dict:
         "planned_from": None,
         "planned_to": None,
         "pickup": pickup,
-        "pickup_point": (
-            _clean(summary.get("lastEventLocationName")) if pickup else None
-        ),
+        # Pending capability: the summary's lastEventLocationName is the last
+        # scan location, which may be a depot rather than the collection
+        # point, so it is not reported as one until a real parcel confirms it.
+        "pickup_point": None,
         "url": tracking_url(tracking_code),
         # The tracked-items summary has no weight, size or item description.
         "weight": None,
         "dimensions": None,
-        "history": build_history(raw.get("events")) if include_history else None,
+        # The summary is not a timeline and the client sets no events, so
+        # there is no history to report even when the option is on.
+        "history": None,
         "raw": raw,
     }
 

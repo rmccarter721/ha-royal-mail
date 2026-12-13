@@ -1,8 +1,9 @@
 """The device every entity of this integration belongs to.
 
 One place, because sensors, the button and the calendar must all land on the
-*same* device entry — and because the device is named per account here, an
-account-based integration can have several.
+*same* device entry. An account-based integration can have several devices
+(one per account); they are told apart by their identifiers, not by their
+name — the account e-mail must not be published in the device name.
 """
 
 from __future__ import annotations
@@ -21,14 +22,12 @@ ATTRIBUTION = "Data provided by Royal Mail"
 def build_device_info(entry: ConfigEntry) -> DeviceInfo:
     """Return the DeviceInfo shared by every entity of this account.
 
-    The account identifier is part of the name, so two configured accounts do
-    not produce two indistinguishable devices. Entities inherit it via
-    ``has_entity_name``, yielding names like
-    "Royal Mail (you@example.com) Incoming parcels".
+    Entities inherit the name via ``has_entity_name``, yielding names like
+    "Royal Mail Incoming parcels".
     """
     return DeviceInfo(
         identifiers={(DOMAIN, entry.entry_id)},
-        name=f"Royal Mail ({entry.title})",
+        name="Royal Mail",
         manufacturer="Royal Mail",
         entry_type=DeviceEntryType.SERVICE,
         configuration_url=CONFIGURATION_URL,

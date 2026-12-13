@@ -41,7 +41,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: RoyalMailConfigEntry) ->
     )
 
     try:
-        account = await client.async_login()
+        # Resume the saved session where possible: a restart must not burn a
+        # fresh login (Royal Mail blocks repeated logins), and a working
+        # saved session is enough even while logins are refused.
+        account = await client.async_resume_session()
     except RoyalMailAuthError as err:
         # Credentials rejected — start reauth instead of retrying a password
         # that will never work again.
@@ -50,7 +53,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: RoyalMailConfigEntry) ->
     except RoyalMailApiError as err:
         # Non-auth failure (outage, or a login block) — retry with backoff.
         await client.async_close()
-        raise ConfigEntryNotReady("Royal Mail login failed") from err
+        raise ConfigEntryNotReady("Royal Mail sign-in failed") from err
 
     coordinator = RoyalMailCoordinator(hass, client, entry)
     await coordinator.contents_store.async_load()

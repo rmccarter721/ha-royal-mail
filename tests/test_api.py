@@ -11,6 +11,7 @@ import time
 from curl_cffi import CurlError
 import pytest
 
+from custom_components.royal_mail import api as api_module
 from custom_components.royal_mail.api import (
     ApiConfig,
     RoyalMailApiClient,
@@ -568,6 +569,96 @@ async def test_network_errors_become_api_errors():
 
     with pytest.raises(RoyalMailApiError):
         await client.async_get_parcels()
+
+
+async def test_resume_with_a_valid_saved_token_makes_no_requests():
+    """A still-valid saved JWT resumes with no network traffic at all."""
+    session = FakeSession()
+    _queue_sign_in(session)
+    client = RoyalMailApiClient(EMAIL, PASSWORD, session=session)
+    await client.async_login()
+    state = client.state
+
+    resumed = FakeSession()  # no routes: any request would fail the test
+    second = RoyalMailApiClient(EMAIL, PASSWORD, state, session=resumed)
+
+    assert await second.async_resume_session() == {
+        "userId": "user-1",
+        "email": EMAIL,
+    }
+    assert resumed.calls == []
+
+
+async def test_resume_with_live_cookies_mints_without_a_login():
+    """An expired JWT but live session cookie resumes by minting only."""
+    session = FakeSession()
+    _queue_sign_in(session)
+    client = RoyalMailApiClient(EMAIL, PASSWORD, session=session)
+    await client.async_login()
+    state = client.state
+    state["jwt"] = None  # token gone, cookie still good
+
+    resumed = FakeSession()
+    resumed.route(
+        "GET",
+        f"{WEB}/user-data/jwt-token",
+        FakeResponse(200, json.dumps({"jwt_token": _jwt()})),
+    )
+    second = RoyalMailApiClient(EMAIL, PASSWORD, state, session=resumed)
+
+    assert await second.async_resume_session() == {"userId": "user-1", "email": EMAIL}
+    assert not any(call[0] == "POST" for call in resumed.calls)
+
+
+async def test_resume_without_a_saved_session_signs_in():
+    session = FakeSession()
+    _queue_sign_in(session)
+    client = RoyalMailApiClient(EMAIL, PASSWORD, session=session)
+
+    assert await client.async_resume_session() == {"userId": "user-1", "email": EMAIL}
+    assert any(call[0] == "POST" for call in session.calls)
+
+
+async def test_resume_with_an_expired_session_signs_in_again():
+    session = FakeSession()
+    _queue_sign_in(session)
+    client = RoyalMailApiClient(EMAIL, PASSWORD, session=session)
+    await client.async_login()
+    state = client.state
+    state["jwt"] = None
+
+    resumed = FakeSession()
+    resumed.route("GET", f"{WEB}/user-data/jwt-token", FakeResponse(401, "gone"))
+    _queue_sign_in(resumed)
+    second = RoyalMailApiClient(EMAIL, PASSWORD, state, session=resumed)
+
+    assert await second.async_resume_session() == {"userId": "user-1", "email": EMAIL}
+    assert any(call[0] == "POST" for call in resumed.calls)
+
+
+async def test_a_new_reply_shape_warns_once_without_values(caplog):
+    """Unseen payload keys warn once per session (pre-1.0), values excluded."""
+    api_module._shapes_logged.clear()
+    session = FakeSession()
+    _queue_sign_in(session)
+    client = RoyalMailApiClient(EMAIL, PASSWORD, session=session)
+    await client.async_login()
+
+    history = json.loads(json.dumps(HISTORY))
+    history["brandNewKey"] = "sensitive-value"
+    summary = json.loads(json.dumps(SUMMARY))
+    summary["mailPieces"][0]["summary"]["brandNewKey"] = "sensitive-value"
+    _queue_parcels(session, history, summary)
+    _queue_parcels(session, history, summary)
+
+    with caplog.at_level("WARNING", logger="custom_components.royal_mail.api"):
+        await client.async_get_parcels()
+        await client.async_get_parcels()
+
+    assert caplog.text.count("new history keys=") == 1
+    assert caplog.text.count("new summary detail keys=") == 1
+    assert "brandNewKey" in caplog.text
+    assert "sensitive-value" not in caplog.text
 
 
 async def test_a_saved_session_can_still_mint_a_token():

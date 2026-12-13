@@ -105,6 +105,33 @@ async def test_user_flow_aborts_on_duplicate_account(hass):
 # ---------------------------------------------------------------------------
 
 
+async def test_reauth_form_names_the_account(hass):
+    """The reauth description interpolates {account}; it must be passed."""
+    entry = _entry()
+    entry.add_to_hass(hass)
+
+    result = await entry.start_reauth_flow(hass)
+
+    assert result["step_id"] == "reauth_confirm"
+    # HA adds its own "name" placeholder alongside ours.
+    assert result["description_placeholders"]["account"] == EMAIL
+
+
+async def test_user_flow_lowercases_the_unique_id(hass):
+    """The same account typed with different casing must not double-register."""
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": SOURCE_USER}
+    )
+    with patch(LOGIN, new=AsyncMock(return_value={})):
+        await hass.config_entries.flow.async_configure(
+            result["flow_id"],
+            {CONF_EMAIL: "User@Example.Test", CONF_PASSWORD: PASSWORD},
+        )
+
+    entries = hass.config_entries.async_entries(DOMAIN)
+    assert [entry.unique_id for entry in entries] == ["user@example.test"]
+
+
 async def test_reauth_updates_the_password(hass):
     entry = _entry()
     entry.add_to_hass(hass)
@@ -184,7 +211,7 @@ async def test_options_flow_reloads_with_the_new_options(hass):
         return real_schedule(entry_id)
 
     with (
-        patch(f"{CLIENT}.async_login", new=AsyncMock(return_value={})),
+        patch(f"{CLIENT}.async_resume_session", new=AsyncMock(return_value={})),
         patch(
             f"{CLIENT}.async_get_parcels",
             new=AsyncMock(return_value=[active_sample()]),

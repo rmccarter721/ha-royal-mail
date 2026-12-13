@@ -67,10 +67,14 @@ build.
   data); that carries `status_code=403`, and the flow maps both that and a
   `retry_after` refusal to a distinct `blocked` form error telling the user
   to wait, because an immediate retry only prolongs the flag.
-- **The session is cached in the config entry.** `CONF_SESSION` (cookies, JWT,
-  API config, login backoff) is written back by the coordinator's
-  `_async_save_session` only when one of `jwt`, `config_fetched` or
-  `login_retry_at` changed, so restarts and reauths do not burn a login.
+- **The session is cached in the config entry, and setup resumes it.**
+  `CONF_SESSION` (cookies, JWT, API config, login backoff) is written back by
+  the coordinator's `_async_save_session` only when one of `jwt`,
+  `config_fetched` or `login_retry_at` changed. `async_setup_entry` calls
+  `async_resume_session()` — a valid JWT is reused, a live cookie just mints
+  a new token, and the login form is posted only when the saved session has
+  really expired — so restarts and reloads do not burn a login, and a login
+  block cannot fail setup while the saved session still works.
 - **Nothing is hardcoded about the API.** The client ID, base URL, path
   segments, language and timeout come from the website's own runtime config,
   refetched daily, or immediately when the API rejects the client ID. A stale
@@ -80,12 +84,17 @@ build.
   both `planned_from`/`planned_to`. The tracked-items summary carries no
   weight, size, item description or delivery window; the separate live-tracking
   endpoint has a window but returns only coarse states and is not used.
-  `CAPABILITIES` is therefore just `{"url", "pickup_point"}`.
+  `CAPABILITIES` is therefore just `{"url"}`; `pickup_point` is in
+  `PENDING_CAPABILITIES` (see the pickup bullet).
 - **Pickup is inferred from the event.** Royal Mail has no pickup flag: EVNDA /
   EVKLS / EVPLA (available for collection) and EVPLC / EVPLF (collected) mark
   it, and `pickup` stays true after collection even though the status is
-  `delivered`. `pickup_point` is the last event's location, which is the Post
-  Office or depot in the summary.
+  `delivered` — including a "Collected" parcel that only the category fallback
+  maps delivered (hence `_PICKUP_CATEGORIES`). `pickup_point` stays `None`
+  (pending capability): the summary's `lastEventLocationName` is the last scan
+  location, which may be a depot rather than the collection point, so it is
+  only reported once a real parcel confirms it names the Post Office. Both
+  inferences are pre-1.0 guesses and log a one-shot warning (structure only).
 - **The summary is not a timeline.** It has only the latest event, so there is
   no history option and `history` stays `null`; the contract still requires the
   key, so it is always present and always empty.

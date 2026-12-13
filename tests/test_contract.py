@@ -99,4 +99,5 @@ def test_a_collected_pickup_parcel_stays_pickup():
     parcel = normalize_parcel(_collected())
     assert parcel["delivered"] is True
     assert parcel["pickup"] is True
-    assert parcel["pickup_point"] == "Example Post Office"
+    # Pending capability: the point name is not reported yet.
+    assert parcel["pickup_point"] is None

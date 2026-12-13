@@ -44,8 +44,10 @@ KNOWN_CAPABILITIES = frozenset(
     }
 )
 
-# Only what Royal Mail's tracked-items summary actually exposes is listed;
-# the rest must stay empty here.
+# Only what Royal Mail's tracked-items summary actually exposes *and* we have
+# confirmed on a real parcel is listed here; `pickup_point` stays pending (see
+# PENDING_CAPABILITIES below) because the summary's location field names the
+# last scan location, which may be a depot rather than the collection point.
 #
 # Every value not listed here must come back as a literal ``None`` from
 # normalize_parcel() in parcels.py (or, for "history", CONF_INCLUDE_HISTORY
@@ -61,7 +63,7 @@ KNOWN_CAPABILITIES = frozenset(
 #   "url"                parcel["url"] is ever non-null
 #   "history"            the include_history option is implemented and does something
 #   "contents"           parcel["contents"] is ever filled by the carrier (user-supplied text does not count)
-CAPABILITIES = frozenset({"url", "pickup_point"})
+CAPABILITIES = frozenset({"url"})
 
 # Fields whose support is not confirmed yet — typically a carrier built without
 # a real parcel to check against. Leave this empty once the open questions are
@@ -72,7 +74,7 @@ CAPABILITIES = frozenset({"url", "pickup_point"})
 # into CAPABILITIES. A multi-backend carrier declares
 # PENDING_CAPABILITIES_BY_VARIANT with the same keys as its
 # CAPABILITIES_BY_VARIANT instead (omit backends with nothing pending).
-PENDING_CAPABILITIES: frozenset[str] = frozenset()
+PENDING_CAPABILITIES: frozenset[str] = frozenset({"pickup_point"})
 
 # If this carrier ever grows a second backend with a genuinely different
 # payload shape (a country-specific API, not just a config option), replace
@@ -95,6 +97,14 @@ PENDING_CAPABILITIES: frozenset[str] = frozenset()
 # hCaptcha (an invisible one, which drops unsigned requests), and the Royal
 # Mail app's API sits behind Akamai's mobile bot protection. The signed-in
 # history + summary endpoints need a session cookie, not a captcha.
+# Where users report an unmapped status or an unseen reply shape. The
+# ``?template=`` parameter matters: without it the link opens a blank form and
+# the report comes back missing the version and log line we need.
+NEW_ISSUE_URL = (
+    "https://github.com/rmccarter721/ha-royal-mail/issues/new"
+    "?template=unrecognised_status.yml"
+)
+
 LOGIN_URL = "https://www.royalmail.com/login"
 PARCELS_URL = "https://www.royalmail.com/track-your-item"
 TRACKING_URL = (

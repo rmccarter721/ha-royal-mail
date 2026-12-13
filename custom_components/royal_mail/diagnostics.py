@@ -33,6 +33,8 @@ TO_REDACT = {
     "productName",
     "productDescription",
     "trackingNumber",
+    "preadvice",
+    "senderName",
     "recipient",
     "deliveryAddress",
     "address",

@@ -45,6 +45,11 @@ HttpMethod = Literal[
 
 WEB_URL = "https://www.royalmail.com"
 LOGIN_URL = f"{WEB_URL}/login"
+# The login form is posted to Drupal's native route, not the /login alias:
+# Akamai's rule refuses POSTs to /login outright for connections it has
+# flagged (edge 403 before credentials are checked), while POSTs to
+# /user/login are processed normally. Verified against the live site.
+LOGIN_POST_URL = f"{WEB_URL}/user/login"
 CONFIG_URL = f"{WEB_URL}/spalp/rml_track_and_trace/json"
 TRACK_PAGE_URL = f"{WEB_URL}/track-your-item"
 # suite: allow browser user-agent (Akamai serves a bot challenge instead of the
@@ -501,7 +506,7 @@ class RoyalMailApiClient:
             raise RoyalMailApiError("login form not found")
         return await self._request(
             "POST",
-            LOGIN_URL,
+            LOGIN_POST_URL,
             data={
                 "name": self._email,
                 "pass": self._password,

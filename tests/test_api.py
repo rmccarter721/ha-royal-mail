@@ -124,9 +124,10 @@ class FakeSession:
 
 def _queue_sign_in(session: FakeSession) -> None:
     session.route("GET", f"{WEB}/login", FakeResponse(200, LOGIN_PAGE))
+    # The form is posted to Drupal's native route, not the /login alias.
     session.route(
         "POST",
-        f"{WEB}/login",
+        f"{WEB}/user/login",
         FakeResponse(200, "welcome", url=f"{WEB}/?check_logged_in=1"),
         cookie=("SSESSabc", "session-value"),
     )
@@ -196,7 +197,9 @@ async def test_rejected_credentials_raise_auth_error():
     session = FakeSession()
     session.route("GET", f"{WEB}/login", FakeResponse(200, LOGIN_PAGE))
     session.route(
-        "POST", f"{WEB}/login", FakeResponse(200, "wrong password", url=f"{WEB}/login")
+        "POST",
+        f"{WEB}/user/login",
+        FakeResponse(200, "wrong password", url=f"{WEB}/login"),
     )
     client = RoyalMailApiClient(EMAIL, PASSWORD, session=session)
 
@@ -210,7 +213,7 @@ async def test_rate_limited_login_raises_api_error_with_a_backoff():
     session.route("GET", f"{WEB}/login", FakeResponse(200, LOGIN_PAGE))
     session.route(
         "POST",
-        f"{WEB}/login",
+        f"{WEB}/user/login",
         FakeResponse(200, "You are temporarily blocked", url=f"{WEB}/login"),
     )
     client = RoyalMailApiClient(EMAIL, PASSWORD, session=session)
@@ -362,7 +365,7 @@ async def test_login_raises_when_the_token_is_not_issued():
     session.route("GET", f"{WEB}/login", FakeResponse(200, LOGIN_PAGE))
     session.route(
         "POST",
-        f"{WEB}/login",
+        f"{WEB}/user/login",
         FakeResponse(200, "welcome", url=f"{WEB}/?check_logged_in=1"),
         cookie=("SSESSabc", "session-value"),
     )
@@ -721,7 +724,7 @@ async def test_a_failed_sign_in_after_an_expired_session_raises():
     resumed.route("GET", f"{WEB}/login", FakeResponse(200, LOGIN_PAGE))
     resumed.route(
         "POST",
-        f"{WEB}/login",
+        f"{WEB}/user/login",
         FakeResponse(200, "welcome", url=f"{WEB}/?check_logged_in=1"),
         cookie=("SSESSabc", "session-value"),
     )
@@ -765,7 +768,7 @@ async def test_a_config_outage_without_a_cache_is_fatal():
     session.route("GET", f"{WEB}/login", FakeResponse(200, LOGIN_PAGE))
     session.route(
         "POST",
-        f"{WEB}/login",
+        f"{WEB}/user/login",
         FakeResponse(200, "welcome", url=f"{WEB}/?check_logged_in=1"),
         cookie=("SSESSabc", "session-value"),
     )
@@ -863,7 +866,7 @@ async def test_a_token_endpoint_without_a_token_is_an_api_error():
     session.route("GET", f"{WEB}/login", FakeResponse(200, LOGIN_PAGE))
     session.route(
         "POST",
-        f"{WEB}/login",
+        f"{WEB}/user/login",
         FakeResponse(200, "welcome", url=f"{WEB}/?check_logged_in=1"),
         cookie=("SSESSabc", "session-value"),
     )
@@ -884,7 +887,7 @@ async def test_a_token_without_a_user_id_is_an_api_error():
     session.route("GET", f"{WEB}/login", FakeResponse(200, LOGIN_PAGE))
     session.route(
         "POST",
-        f"{WEB}/login",
+        f"{WEB}/user/login",
         FakeResponse(200, "welcome", url=f"{WEB}/?check_logged_in=1"),
         cookie=("SSESSabc", "session-value"),
     )
@@ -943,7 +946,7 @@ async def test_a_login_refusal_pauses_other_clients():
     first_session.route("GET", f"{WEB}/login", FakeResponse(200, LOGIN_PAGE))
     first_session.route(
         "POST",
-        f"{WEB}/login",
+        f"{WEB}/user/login",
         FakeResponse(200, "You are temporarily blocked", url=f"{WEB}/login"),
     )
     first = RoyalMailApiClient(
@@ -1055,3 +1058,17 @@ async def test_a_rejected_session_cookie_is_an_auth_error():
 
     with pytest.raises(RoyalMailAuthError):
         await client.async_verify_session_cookie()
+
+
+async def test_the_login_form_is_posted_to_the_drupal_route():
+    """The /login alias is edge-refused for flagged connections; the native
+    route is not. The POST must target /user/login, with the page as referrer.
+    """
+    session = FakeSession()
+    _queue_sign_in(session)
+    client = RoyalMailApiClient(EMAIL, PASSWORD, session=session)
+    await client.async_login()
+
+    post = next(call for call in session.calls if call[0] == "POST")
+    assert post[1] == f"{WEB}/user/login"
+    assert post[4]["Referer"] == f"{WEB}/login"

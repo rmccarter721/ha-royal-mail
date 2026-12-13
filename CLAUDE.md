@@ -55,7 +55,10 @@ public "track your item" lookup is captcha-gated, so there is no account-less
 build.
 
 - **Auth is a website session, not an API key.** `api.py` posts the Drupal
-  login form (`form_build_id` from the page), keeps the `SSESS…` cookie and
+  login form (`form_build_id` from the page) to `/user/login` — the edge
+  refuses POSTs to the `/login` alias outright for flagged connections, but
+  processes the same form on Drupal's native route — keeps the `SSESS…`
+  cookie and
   mints a short-lived JWT from `/user-data/jwt-token`. A rejected password is
   `RoyalMailAuthError` → `ConfigEntryAuthFailed` → HA reauth. A login block
   (Royal Mail says it is "temporarily blocked" or "experiencing technical

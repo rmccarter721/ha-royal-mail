@@ -66,7 +66,12 @@ build.
   connection (the `_abck` cookie stays unvalidated without JavaScript sensor
   data); that carries `status_code=403`, and the flow maps both that and a
   `retry_after` refusal to a distinct `blocked` form error telling the user
-  to wait, because an immediate retry only prolongs the flag.
+  to wait, because an immediate retry only prolongs the flag. Every sign-in
+  (setup resume fallback, coordinator, config flow) also passes through the
+  shared `LoginThrottle`: attempts are spaced 60 s apart across all clients
+  in the process and a refusal pauses everyone, because a config-flow
+  attempt's fresh client would otherwise forget the per-client backoff and
+  let impatient retries hammer the login form.
 - **The session is cached in the config entry, and setup resumes it.**
   `CONF_SESSION` (cookies, JWT, API config, login backoff) is written back by
   the coordinator's `_async_save_session` only when one of `jwt`,

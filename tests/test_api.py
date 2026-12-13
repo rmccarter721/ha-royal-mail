@@ -13,7 +13,9 @@ import pytest
 
 from custom_components.royal_mail import api as api_module
 from custom_components.royal_mail.api import (
+    LOGIN_SPACING,
     ApiConfig,
+    LoginThrottle,
     RoyalMailApiClient,
     RoyalMailApiError,
     RoyalMailAuthError,
@@ -630,7 +632,9 @@ async def test_resume_with_an_expired_session_signs_in_again():
     resumed = FakeSession()
     resumed.route("GET", f"{WEB}/user-data/jwt-token", FakeResponse(401, "gone"))
     _queue_sign_in(resumed)
-    second = RoyalMailApiClient(EMAIL, PASSWORD, state, session=resumed)
+    second = RoyalMailApiClient(
+        EMAIL, PASSWORD, state, session=resumed, throttle=LoginThrottle()
+    )
 
     assert await second.async_resume_session() == {"userId": "user-1", "email": EMAIL}
     assert any(call[0] == "POST" for call in resumed.calls)
@@ -694,7 +698,10 @@ async def test_an_expired_saved_session_signs_in_again():
     resumed.route("GET", f"{WEB}/user-data/jwt-token", FakeResponse(401, "gone"))
     _queue_sign_in(resumed)
     _queue_parcels(resumed, HISTORY, SUMMARY)
-    second = RoyalMailApiClient(EMAIL, PASSWORD, state, session=resumed)
+    # A fresh throttle: this simulates a new process signing in again.
+    second = RoyalMailApiClient(
+        EMAIL, PASSWORD, state, session=resumed, throttle=LoginThrottle()
+    )
 
     assert len(await second.async_get_parcels()) == 2
     assert any(call[0] == "POST" for call in resumed.calls)
@@ -723,7 +730,9 @@ async def test_a_failed_sign_in_after_an_expired_session_raises():
         FakeResponse(200, json.dumps(CONFIG_PAYLOAD)),
     )
     resumed.route("GET", f"{WEB}/user-data/jwt-token", FakeResponse(500, "oops"))
-    second = RoyalMailApiClient(EMAIL, PASSWORD, state, session=resumed)
+    second = RoyalMailApiClient(
+        EMAIL, PASSWORD, state, session=resumed, throttle=LoginThrottle()
+    )
 
     with pytest.raises(RoyalMailApiError):
         await second.async_get_parcels()
@@ -898,3 +907,73 @@ def test_error_message_falls_back_when_no_known_field():
     assert _error_message(FakeResponse(500, json.dumps({"unexpected": 1}))) == (
         '{"unexpected": 1}'
     )
+
+
+# ---------------------------------------------------------------------------
+# shared login throttle
+# ---------------------------------------------------------------------------
+
+
+async def test_shared_throttle_spaces_sign_ins_across_clients():
+    """A second client signing in straight away is refused without network."""
+    throttle = LoginThrottle()
+    first_session = FakeSession()
+    _queue_sign_in(first_session)
+    first = RoyalMailApiClient(
+        EMAIL, PASSWORD, session=first_session, throttle=throttle
+    )
+    await first.async_login()
+
+    second_session = FakeSession()
+    _queue_sign_in(second_session)
+    second = RoyalMailApiClient(
+        EMAIL, PASSWORD, session=second_session, throttle=throttle
+    )
+    with pytest.raises(RoyalMailApiError) as err:
+        await second.async_login()
+    assert err.value.retry_after == pytest.approx(LOGIN_SPACING, abs=5)
+    assert second_session.calls == []  # refused before any request
+
+
+async def test_a_login_refusal_pauses_other_clients():
+    """A temporary block reported to one client pauses every client's login."""
+    throttle = LoginThrottle()
+    first_session = FakeSession()
+    first_session.route("GET", f"{WEB}/login", FakeResponse(200, LOGIN_PAGE))
+    first_session.route(
+        "POST",
+        f"{WEB}/login",
+        FakeResponse(200, "You are temporarily blocked", url=f"{WEB}/login"),
+    )
+    first = RoyalMailApiClient(
+        EMAIL, PASSWORD, session=first_session, throttle=throttle
+    )
+    with pytest.raises(RoyalMailApiError):
+        await first.async_login()
+
+    second_session = FakeSession()
+    _queue_sign_in(second_session)
+    second = RoyalMailApiClient(
+        EMAIL, PASSWORD, session=second_session, throttle=throttle
+    )
+    with pytest.raises(RoyalMailApiError) as err:
+        await second.async_login()
+    assert err.value.retry_after == pytest.approx(30 * 60, abs=10)
+    assert second_session.calls == []
+
+
+async def test_separate_throttles_do_not_interfere():
+    """Clients with their own throttle (a fresh process) sign in freely."""
+    first_session = FakeSession()
+    _queue_sign_in(first_session)
+    first = RoyalMailApiClient(
+        EMAIL, PASSWORD, session=first_session, throttle=LoginThrottle()
+    )
+    await first.async_login()
+
+    second_session = FakeSession()
+    _queue_sign_in(second_session)
+    second = RoyalMailApiClient(
+        EMAIL, PASSWORD, session=second_session, throttle=LoginThrottle()
+    )
+    assert await second.async_login() == {"userId": "user-1", "email": EMAIL}

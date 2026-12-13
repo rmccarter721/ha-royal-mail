@@ -5,7 +5,7 @@ import sys
 import pytest
 from pytest_homeassistant_custom_component.plugins import hass  # noqa: F401
 
-from custom_components.royal_mail import parcels
+from custom_components.royal_mail import api as api_module, parcels
 
 
 @pytest.fixture(autouse=True)
@@ -15,13 +15,16 @@ def auto_enable_custom_integrations(enable_custom_integrations):
 
 @pytest.fixture(autouse=True)
 def reset_one_shot_warnings():
-    """Clear the "already warned this session" set between tests.
+    """Clear the module-level one-shot state between tests.
 
-    ``parcels._unmapped_statuses_logged`` is module-level, so without this a
-    test's one-shot-warning assertion would depend on which test already
-    triggered that status code first.
+    The warned-sets and the shared login throttle are module-level, so
+    without this a test's one-shot-warning (or sign-in) assertion would
+    depend on which test already triggered that code, shape or login first.
     """
     parcels._unmapped_statuses_logged.clear()
+    parcels._assumptions_logged.clear()
+    api_module._shapes_logged.clear()
+    api_module.SHARED_LOGIN_THROTTLE.reset()
 
 
 if sys.platform == "win32":

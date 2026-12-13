@@ -65,6 +65,49 @@ CONFIG_RETRY_AFTER = 3600
 # refusal we wait before trying again, doubling the wait each time.
 LOGIN_BACKOFF = 30 * 60
 LOGIN_BACKOFF_MAX = 4 * 3600
+# Minimum spacing between sign-in attempts, shared across every client.
+LOGIN_SPACING = 60
+
+
+class LoginThrottle:
+    """Spaces sign-in attempts across every client in this process.
+
+    A config-flow attempt creates a fresh client, so per-client backoff
+    alone cannot stop repeated submits (or several entries) from hammering
+    the login form — and Royal Mail blocks logins after a few quick
+    attempts, with Akamai refusing flagged connections outright. One shared
+    throttle therefore gates every sign-in: attempts are spaced
+    ``LOGIN_SPACING`` apart, and a refusal (temporary block or edge 403)
+    pauses all clients for the backoff. The checks are synchronous: on
+    Home Assistant's single event loop there is no ``await`` between check
+    and record, so no lock is needed.
+    """
+
+    def __init__(self) -> None:
+        """Start with no spacing or refusal in effect."""
+        self._next_attempt_at = 0.0
+        self._refused_until = 0.0
+
+    def acquire(self) -> float:
+        """Return seconds to wait before signing in, or 0 and take a slot."""
+        now = time.time()
+        wait = max(self._refused_until, self._next_attempt_at) - now
+        if wait > 0:
+            return wait
+        self._next_attempt_at = now + LOGIN_SPACING
+        return 0.0
+
+    def note_refused(self, retry_after: float) -> None:
+        """Pause every client's sign-in for ``retry_after`` seconds."""
+        self._refused_until = max(self._refused_until, time.time() + retry_after)
+
+    def reset(self) -> None:
+        """Forget all throttle state (tests)."""
+        self._next_attempt_at = 0.0
+        self._refused_until = 0.0
+
+
+SHARED_LOGIN_THROTTLE = LoginThrottle()
 
 _FORM_BUILD_ID = re.compile(r'name="form_build_id"\s+value="([^"]+)"')
 _RATE_LIMIT_MARKERS = ("experiencing technical issues", "temporarily blocked")
@@ -204,10 +247,12 @@ class RoyalMailApiClient:
         state: dict[str, Any] | None = None,
         *,
         session: AsyncSession | None = None,
+        throttle: LoginThrottle | None = None,
     ) -> None:
         """Create a client, optionally resuming a saved session."""
         self._email = email
         self._password = password
+        self._throttle = throttle or SHARED_LOGIN_THROTTLE
         self._session = session or AsyncSession(impersonate=IMPERSONATE)
         self._jwt: str | None = None
         self._jwt_claims: dict[str, Any] = {}
@@ -352,9 +397,17 @@ class RoyalMailApiClient:
                 f"Royal Mail is refusing logins for another {wait:.0f}s",
                 retry_after=wait,
             )
+        if (throttle_wait := self._throttle.acquire()) > 0:
+            raise RoyalMailApiError(
+                f"Royal Mail sign-ins are spaced out; retry in {throttle_wait:.0f}s",
+                retry_after=throttle_wait,
+            )
         response = await self._post_login_form()
         back_on_form = urlsplit(str(response.url)).path.rstrip("/").endswith("/login")
         if response.status_code >= 400:
+            # Akamai refusing the login POST (403) flags the connection:
+            # pause every client's sign-in, not just this attempt's.
+            self._throttle.note_refused(self._login_backoff)
             raise RoyalMailApiError(
                 f"login returned HTTP {response.status_code}",
                 status_code=response.status_code,
@@ -364,6 +417,7 @@ class RoyalMailApiClient:
                 wait = self._login_backoff
                 self._login_retry_at = time.time() + wait
                 self._login_backoff = min(wait * 2, LOGIN_BACKOFF_MAX)
+                self._throttle.note_refused(wait)
                 raise RoyalMailApiError(
                     "Royal Mail is temporarily refusing logins",
                     retry_after=wait,

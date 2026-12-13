@@ -370,16 +370,20 @@ class RoyalMailApiClient:
                 "GET", urljoin(WEB_URL, match.group(1)), headers=_page_headers()
             )
         if not self._has_web_session():
-            raise RoyalMailAuthError(
-                "the one-time link did not sign us in (already used?)"
+            _LOGGER.warning(
+                "One-time login link opened but granted no session "
+                "(reset page: confirm-button=%s)", match is not None
             )
+            raise RoyalMailAuthError("the one-time link did not sign us in")
         try:
             await self._async_load_config(force=True)
             await self._mint_token()
         except _SessionExpired as err:
-            raise RoyalMailAuthError(
-                "the one-time link did not sign us in (already used?)"
-            ) from err
+            _LOGGER.warning(
+                "One-time login link arrived with a session the token "
+                "endpoint refused (%s)", err
+            )
+            raise RoyalMailAuthError("the one-time link's session was refused") from err
         return {"userId": self.user_id, "email": self._email}
 
     async def async_login(self) -> dict[str, Any]:

@@ -55,9 +55,7 @@ public "track your item" lookup is captcha-gated, so there is no account-less
 build.
 
 - **Auth is a website session, not an API key.** `api.py` posts the Drupal
-  login form (`form_build_id` from the page) to `/user/login` — the edge
-  refuses POSTs to the `/login` alias outright for flagged connections, but
-  processes the same form on Drupal's native route — keeps the `SSESS…`
+  login form (`form_build_id` from the page) to `/login`, keeps the `SSESS…`
   cookie and
   mints a short-lived JWT from `/user-data/jwt-token`. A rejected password is
   `RoyalMailAuthError` → `ConfigEntryAuthFailed` → HA reauth. A login block
@@ -82,6 +80,17 @@ build.
   in the process and a refusal pauses everyone, because a config-flow
   attempt's fresh client would otherwise forget the per-client backoff and
   let impatient retries hammer the login form.
+- **Flagged connections sign in without the form.** When the edge refuses
+  POSTs to `/login` (it refuses every variant, and `/user/login` is a mere
+  redirect that never processes the form), the flow accepts the **one-time
+  login link** from the site's "forgotten password" email — Drupal's
+  one-time login grants the session through GETs only, the same
+  paste-the-magic-link pattern DPD UK uses. `async_verify_login_link()`
+  follows it (and the confirm page's `user/reset/…/login` href if there is
+  one), and the flow persists the resulting session as `CONF_SESSION` so
+  setup resumes it instead of signing in again. The session cookie
+  (`async_verify_session_cookie()`) is the advanced fallback. Both are
+  GET-only by design; a used link is a distinct `invalid_link` error.
 - **The session is cached in the config entry, and setup resumes it.**
   `CONF_SESSION` (cookies, JWT, API config, login backoff) is written back by
   the coordinator's `_async_save_session` only when one of `jwt`,

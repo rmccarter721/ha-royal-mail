@@ -27,6 +27,8 @@ from .api import (
 from .const import (
     CONF_DELIVERED_FILTER_AMOUNT,
     CONF_DELIVERED_FILTER_TYPE,
+    CONF_LOGIN_LINK,
+    CONF_SESSION,
     CONF_SESSION_COOKIE,
     DEFAULT_DELIVERED_FILTER_AMOUNT,
     DEFAULT_DELIVERED_FILTER_TYPE,
@@ -55,14 +57,17 @@ _PASSWORD_SELECTOR = selector.TextSelector(
 )
 
 
-# Royal Mail signs in with the account's e-mail address and password. The
-# session cookie is optional: pasting the browser's SSESS cookie skips the
-# login form entirely — the way in while Akamai refuses sign-in POSTs from
-# the user's connection.
+# Royal Mail signs in with the account's e-mail address and password. Two
+# optional escape hatches exist for connections whose sign-in POSTs Royal
+# Mail's bot protection refuses: the one-time login link from the site's
+# "forgotten password" email (recommended — sign in once in your browser,
+# paste the link) and the browser's SSESS session cookie (advanced). Both
+# establish the session with GETs only.
 _USER_SCHEMA = vol.Schema(
     {
         vol.Required(CONF_EMAIL): str,
         vol.Required(CONF_PASSWORD): _PASSWORD_SELECTOR,
+        vol.Optional(CONF_LOGIN_LINK): str,
         vol.Optional(CONF_SESSION_COOKIE): _PASSWORD_SELECTOR,
     }
 )
@@ -82,9 +87,18 @@ class RoyalMailConfigFlow(ConfigFlow, domain=DOMAIN):
         return RoyalMailOptionsFlowHandler()
 
     async def _validate(
-        self, email: str, password: str, session_cookie: str | None = None
-    ) -> None:
-        """Validate credentials (or a pasted session cookie) against the site."""
+        self,
+        email: str,
+        password: str,
+        session_cookie: str | None = None,
+        login_link: str | None = None,
+    ) -> dict[str, Any]:
+        """Validate credentials or an escape hatch; return the client state.
+
+        The returned state carries the fresh session, so the entry sets up
+        by resuming it instead of signing in again — which matters when the
+        login form is refused for this connection.
+        """
         if session_cookie:
             # Cookie mode verifies with GETs only: it must never post the
             # login form, which may be refused and prolong a connection flag.
@@ -95,12 +109,20 @@ class RoyalMailConfigFlow(ConfigFlow, domain=DOMAIN):
             client = RoyalMailApiClient(email, password, state)
             try:
                 await client.async_verify_session_cookie()
+                return client.state
             finally:
                 await client.async_close()
-            return
+        if login_link:
+            client = RoyalMailApiClient(email, password)
+            try:
+                await client.async_verify_login_link(login_link)
+                return client.state
+            finally:
+                await client.async_close()
         client = RoyalMailApiClient(email, password)
         try:
             await client.async_login()
+            return client.state
         finally:
             await client.async_close()
 
@@ -113,10 +135,18 @@ class RoyalMailConfigFlow(ConfigFlow, domain=DOMAIN):
         if user_input is not None:
             email = user_input[CONF_EMAIL]
             session_cookie = user_input.get(CONF_SESSION_COOKIE)
-            auth_error_key = "invalid_auth" if not session_cookie else "invalid_session"
+            login_link = user_input.get(CONF_LOGIN_LINK)
+            if session_cookie:
+                auth_error_key = "invalid_session"
+            elif login_link:
+                auth_error_key = "invalid_link"
+            else:
+                auth_error_key = "invalid_auth"
             try:
-                await self._validate(email, user_input[CONF_PASSWORD], session_cookie)
-            except RoyalMailAuthError as err:
+                client_state = await self._validate(
+                    email, user_input[CONF_PASSWORD], session_cookie, login_link
+                )
+            except (ValueError, RoyalMailAuthError) as err:
                 _LOGGER.warning("Royal Mail sign-in validation failed: %s", err)
                 errors["base"] = auth_error_key
             except RoyalMailApiError as err:
@@ -124,9 +154,13 @@ class RoyalMailConfigFlow(ConfigFlow, domain=DOMAIN):
             else:
                 await self.async_set_unique_id(email.strip().lower())
                 self._abort_if_unique_id_configured()
+                # The one-time link is single-use — it must not be kept.
+                data = dict(user_input)
+                data.pop(CONF_LOGIN_LINK, None)
+                data[CONF_SESSION] = client_state
                 return self.async_create_entry(
                     title=email,
-                    data=dict(user_input),
+                    data=data,
                     options={
                         CONF_DELIVERED_FILTER_TYPE: DEFAULT_DELIVERED_FILTER_TYPE,
                         CONF_DELIVERED_FILTER_AMOUNT: DEFAULT_DELIVERED_FILTER_AMOUNT,
@@ -154,10 +188,18 @@ class RoyalMailConfigFlow(ConfigFlow, domain=DOMAIN):
         if user_input is not None:
             email = user_input[CONF_EMAIL]
             session_cookie = user_input.get(CONF_SESSION_COOKIE)
-            auth_error_key = "invalid_auth" if not session_cookie else "invalid_session"
+            login_link = user_input.get(CONF_LOGIN_LINK)
+            if session_cookie:
+                auth_error_key = "invalid_session"
+            elif login_link:
+                auth_error_key = "invalid_link"
+            else:
+                auth_error_key = "invalid_auth"
             try:
-                await self._validate(email, user_input[CONF_PASSWORD], session_cookie)
-            except RoyalMailAuthError as err:
+                client_state = await self._validate(
+                    email, user_input[CONF_PASSWORD], session_cookie, login_link
+                )
+            except (ValueError, RoyalMailAuthError) as err:
                 _LOGGER.warning("Royal Mail sign-in validation failed: %s", err)
                 errors["base"] = auth_error_key
             except RoyalMailApiError as err:
@@ -167,8 +209,12 @@ class RoyalMailConfigFlow(ConfigFlow, domain=DOMAIN):
                 # than silently rebind this entry to a different account.
                 await self.async_set_unique_id(email.strip().lower())
                 self._abort_if_unique_id_mismatch(reason="wrong_account")
+                # The one-time link is single-use — it must not be kept.
+                data_updates = dict(user_input)
+                data_updates.pop(CONF_LOGIN_LINK, None)
+                data_updates[CONF_SESSION] = client_state
                 return self.async_update_reload_and_abort(
-                    self._get_reauth_entry(), data_updates=dict(user_input)
+                    self._get_reauth_entry(), data_updates=data_updates
                 )
 
         return self.async_show_form(

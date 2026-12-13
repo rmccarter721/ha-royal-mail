@@ -12,6 +12,8 @@ from custom_components.royal_mail.const import (
     CONF_DELIVERED_FILTER_AMOUNT,
     CONF_DELIVERED_FILTER_TYPE,
     CONF_INCLUDE_HISTORY,
+    CONF_LOGIN_LINK,
+    CONF_SESSION,
     CONF_SESSION_COOKIE,
     DOMAIN,
 )
@@ -58,7 +60,9 @@ async def test_user_flow_creates_entry(hass):
 
     assert result["type"] == "create_entry"
     assert result["title"] == EMAIL
-    assert result["data"] == CREDENTIALS
+    assert result["data"][CONF_EMAIL] == EMAIL
+    assert result["data"][CONF_PASSWORD] == PASSWORD
+    assert CONF_SESSION in result["data"]  # the fresh session is saved
 
 
 @pytest.mark.parametrize(
@@ -336,3 +340,100 @@ async def test_reauth_accepts_a_session_cookie(hass):
 
     assert result["reason"] == "reauth_successful"
     assert entry.data[CONF_SESSION_COOKIE] == "SSESSabc=fresh"
+
+
+# ---------------------------------------------------------------------------
+# one-time login link
+# ---------------------------------------------------------------------------
+
+
+async def test_user_flow_accepts_a_one_time_login_link(hass):
+    """A pasted reset link validates with GETs only, and the session is saved
+    so setup never has to post the refused login form."""
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": SOURCE_USER}
+    )
+    verify = AsyncMock(return_value={})
+    login = AsyncMock(side_effect=AssertionError("login form must not be posted"))
+    with (
+        patch(f"{CLIENT}.async_verify_login_link", new=verify),
+        patch(f"{CLIENT}.async_login", new=login),
+    ):
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"],
+            {
+                CONF_EMAIL: EMAIL,
+                CONF_PASSWORD: PASSWORD,
+                CONF_LOGIN_LINK: "https://www.royalmail.com/user/reset/1/2/3/login",
+            },
+        )
+
+    assert result["type"] == "create_entry"
+    # the single-use link must not be kept
+    assert CONF_LOGIN_LINK not in result["data"]
+    assert CONF_SESSION in result["data"]
+    verify.assert_awaited_once()
+    login.assert_not_awaited()
+
+
+async def test_a_used_login_link_shows_invalid_link(hass):
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": SOURCE_USER}
+    )
+    with patch(
+        f"{CLIENT}.async_verify_login_link",
+        new=AsyncMock(side_effect=RoyalMailAuthError("used")),
+    ):
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"],
+            {
+                CONF_EMAIL: EMAIL,
+                CONF_PASSWORD: PASSWORD,
+                CONF_LOGIN_LINK: "https://www.royalmail.com/user/reset/1/2/3/login",
+            },
+        )
+
+    assert result["type"] == "form"
+    assert result["errors"] == {"base": "invalid_link"}
+
+
+async def test_a_foreign_login_link_shows_invalid_link(hass):
+    """A wrong-domain or malformed link is refused locally, network-free."""
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": SOURCE_USER}
+    )
+    with patch(
+        f"{CLIENT}.async_verify_login_link",
+        new=AsyncMock(side_effect=ValueError("not a royalmail.com link")),
+    ):
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"],
+            {
+                CONF_EMAIL: EMAIL,
+                CONF_PASSWORD: PASSWORD,
+                CONF_LOGIN_LINK: "https://example.test/user/reset/1/2/3/login",
+            },
+        )
+
+    assert result["errors"] == {"base": "invalid_link"}
+
+
+async def test_reauth_accepts_a_one_time_login_link(hass):
+    entry = _entry()
+    entry.add_to_hass(hass)
+
+    result = await entry.start_reauth_flow(hass)
+    with patch(f"{CLIENT}.async_verify_login_link", new=AsyncMock(return_value={})):
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"],
+            {
+                CONF_EMAIL: EMAIL,
+                CONF_PASSWORD: PASSWORD,
+                CONF_LOGIN_LINK: "https://www.royalmail.com/user/reset/1/2/4/login",
+            },
+        )
+        await hass.async_block_till_done()
+
+    assert result["reason"] == "reauth_successful"
+    assert CONF_LOGIN_LINK not in entry.data
+    assert CONF_SESSION in entry.data

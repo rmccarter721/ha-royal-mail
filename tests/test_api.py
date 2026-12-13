@@ -124,10 +124,10 @@ class FakeSession:
 
 def _queue_sign_in(session: FakeSession) -> None:
     session.route("GET", f"{WEB}/login", FakeResponse(200, LOGIN_PAGE))
-    # The form is posted to Drupal's native route, not the /login alias.
+    # The form posts to /login — the only route that processes it.
     session.route(
         "POST",
-        f"{WEB}/user/login",
+        f"{WEB}/login",
         FakeResponse(200, "welcome", url=f"{WEB}/?check_logged_in=1"),
         cookie=("SSESSabc", "session-value"),
     )
@@ -198,7 +198,7 @@ async def test_rejected_credentials_raise_auth_error():
     session.route("GET", f"{WEB}/login", FakeResponse(200, LOGIN_PAGE))
     session.route(
         "POST",
-        f"{WEB}/user/login",
+        f"{WEB}/login",
         FakeResponse(200, "wrong password", url=f"{WEB}/login"),
     )
     client = RoyalMailApiClient(EMAIL, PASSWORD, session=session)
@@ -213,7 +213,7 @@ async def test_rate_limited_login_raises_api_error_with_a_backoff():
     session.route("GET", f"{WEB}/login", FakeResponse(200, LOGIN_PAGE))
     session.route(
         "POST",
-        f"{WEB}/user/login",
+        f"{WEB}/login",
         FakeResponse(200, "You are temporarily blocked", url=f"{WEB}/login"),
     )
     client = RoyalMailApiClient(EMAIL, PASSWORD, session=session)
@@ -365,7 +365,7 @@ async def test_login_raises_when_the_token_is_not_issued():
     session.route("GET", f"{WEB}/login", FakeResponse(200, LOGIN_PAGE))
     session.route(
         "POST",
-        f"{WEB}/user/login",
+        f"{WEB}/login",
         FakeResponse(200, "welcome", url=f"{WEB}/?check_logged_in=1"),
         cookie=("SSESSabc", "session-value"),
     )
@@ -724,7 +724,7 @@ async def test_a_failed_sign_in_after_an_expired_session_raises():
     resumed.route("GET", f"{WEB}/login", FakeResponse(200, LOGIN_PAGE))
     resumed.route(
         "POST",
-        f"{WEB}/user/login",
+        f"{WEB}/login",
         FakeResponse(200, "welcome", url=f"{WEB}/?check_logged_in=1"),
         cookie=("SSESSabc", "session-value"),
     )
@@ -768,7 +768,7 @@ async def test_a_config_outage_without_a_cache_is_fatal():
     session.route("GET", f"{WEB}/login", FakeResponse(200, LOGIN_PAGE))
     session.route(
         "POST",
-        f"{WEB}/user/login",
+        f"{WEB}/login",
         FakeResponse(200, "welcome", url=f"{WEB}/?check_logged_in=1"),
         cookie=("SSESSabc", "session-value"),
     )
@@ -866,7 +866,7 @@ async def test_a_token_endpoint_without_a_token_is_an_api_error():
     session.route("GET", f"{WEB}/login", FakeResponse(200, LOGIN_PAGE))
     session.route(
         "POST",
-        f"{WEB}/user/login",
+        f"{WEB}/login",
         FakeResponse(200, "welcome", url=f"{WEB}/?check_logged_in=1"),
         cookie=("SSESSabc", "session-value"),
     )
@@ -887,7 +887,7 @@ async def test_a_token_without_a_user_id_is_an_api_error():
     session.route("GET", f"{WEB}/login", FakeResponse(200, LOGIN_PAGE))
     session.route(
         "POST",
-        f"{WEB}/user/login",
+        f"{WEB}/login",
         FakeResponse(200, "welcome", url=f"{WEB}/?check_logged_in=1"),
         cookie=("SSESSabc", "session-value"),
     )
@@ -946,7 +946,7 @@ async def test_a_login_refusal_pauses_other_clients():
     first_session.route("GET", f"{WEB}/login", FakeResponse(200, LOGIN_PAGE))
     first_session.route(
         "POST",
-        f"{WEB}/user/login",
+        f"{WEB}/login",
         FakeResponse(200, "You are temporarily blocked", url=f"{WEB}/login"),
     )
     first = RoyalMailApiClient(
@@ -1070,5 +1070,107 @@ async def test_the_login_form_is_posted_to_the_drupal_route():
     await client.async_login()
 
     post = next(call for call in session.calls if call[0] == "POST")
-    assert post[1] == f"{WEB}/user/login"
+    assert post[1] == f"{WEB}/login"
     assert post[4]["Referer"] == f"{WEB}/login"
+
+
+# ---------------------------------------------------------------------------
+# one-time login link
+# ---------------------------------------------------------------------------
+
+
+def _reset_page(target: str) -> str:
+    return f'<a href="{target}">Log in</a>'
+
+
+async def test_a_direct_one_time_link_signs_in_with_gets_only():
+    session = FakeSession()
+    session.route(
+        "GET",
+        "user/reset/12/1760000000/token/login",
+        FakeResponse(302, "", url=f"{WEB}/user"),
+        cookie=("SSESSabc", "session-value"),
+    )
+    session.route(
+        "GET",
+        "spalp/rml_track_and_trace/json",
+        FakeResponse(200, json.dumps(CONFIG_PAYLOAD)),
+    )
+    session.route(
+        "GET",
+        f"{WEB}/user-data/jwt-token",
+        FakeResponse(200, json.dumps({"jwt_token": _jwt()})),
+    )
+    client = RoyalMailApiClient(EMAIL, PASSWORD, session=session)
+
+    assert await client.async_verify_login_link(
+        f"{WEB}/user/reset/12/1760000000/token/login"
+    ) == {"userId": "user-1", "email": EMAIL}
+    assert not any(call[0] == "POST" for call in session.calls)
+
+
+async def test_a_confirm_page_link_is_followed():
+    """The emailed URL shows a confirm page; its button carries the login."""
+    session = FakeSession()
+    session.route(
+        "GET",
+        "user/reset/12/1760000000/token",
+        FakeResponse(200, _reset_page(f"{WEB}/user/reset/12/1760000000/token/login")),
+    )
+    session.route(
+        "GET",
+        "user/reset/12/1760000000/token/login",
+        FakeResponse(302, "", url=f"{WEB}/user"),
+        cookie=("SSESSabc", "session-value"),
+    )
+    session.route(
+        "GET",
+        "spalp/rml_track_and_trace/json",
+        FakeResponse(200, json.dumps(CONFIG_PAYLOAD)),
+    )
+    session.route(
+        "GET",
+        f"{WEB}/user-data/jwt-token",
+        FakeResponse(200, json.dumps({"jwt_token": _jwt()})),
+    )
+    client = RoyalMailApiClient(EMAIL, PASSWORD, session=session)
+
+    assert await client.async_verify_login_link(
+        f"{WEB}/user/reset/12/1760000000/token"
+    ) == {"userId": "user-1", "email": EMAIL}
+    assert not any(call[0] == "POST" for call in session.calls)
+
+
+@pytest.mark.parametrize(
+    "link",
+    [
+        "https://example.test/user/reset/1/2/3/login",
+        "not a link",
+    ],
+)
+async def test_a_foreign_or_malformed_link_is_rejected(link):
+    session = FakeSession()
+    client = RoyalMailApiClient(EMAIL, PASSWORD, session=session)
+    with pytest.raises(ValueError):
+        await client.async_verify_login_link(link)
+    assert session.calls == []
+
+
+async def test_a_used_one_time_link_is_an_auth_error():
+    session = FakeSession()
+    session.route(
+        "GET",
+        "user/reset/12/1760000000/token",
+        FakeResponse(200, "<p>This link has already been used.</p>"),
+    )
+    client = RoyalMailApiClient(EMAIL, PASSWORD, session=session)
+    with pytest.raises(RoyalMailAuthError):
+        await client.async_verify_login_link(f"{WEB}/user/reset/12/1760000000/token")
+
+
+async def test_a_broken_one_time_link_is_an_api_error():
+    session = FakeSession()
+    session.route("GET", "user/reset", FakeResponse(404, "gone"))
+    client = RoyalMailApiClient(EMAIL, PASSWORD, session=session)
+    with pytest.raises(RoyalMailApiError):
+        await client.async_verify_login_link(f"{WEB}/user/reset/12/1/tok/login")

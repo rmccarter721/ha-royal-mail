@@ -4,11 +4,12 @@
     "step": {
       "user": {
         "title": "Set up Royal Mail",
-        "description": "Sign in with the account you use on the Royal Mail website or app. Your parcels are read from that account. If Royal Mail refuses sign-ins from your connection (bot protection), paste the SSESS cookie from a browser you signed in with — format name=value — and the login form is never used.",
+        "description": "Sign in with the account you use on the Royal Mail website or app. Your parcels are read from that account. If Royal Mail refuses sign-ins from your connection (bot protection), request a \"forgotten password\" email on royalmail.com and paste its link here without opening it — it signs in once, no password change.",
         "data": {
           "email": "E-mail address",
           "password": "Password",
-          "session_cookie": "Session cookie (optional)"
+          "session_cookie": "Session cookie (optional)",
+          "login_link": "One-time login link (optional)"
         }
       },
       "reauth_confirm": {
@@ -17,7 +18,8 @@
         "data": {
           "email": "E-mail address",
           "password": "Password",
-          "session_cookie": "Session cookie (optional)"
+          "session_cookie": "Session cookie (optional)",
+          "login_link": "One-time login link (optional)"
         }
       }
     },
@@ -25,7 +27,8 @@
       "invalid_auth": "Royal Mail rejected these credentials.",
       "cannot_connect": "Could not reach Royal Mail. Please try again.",
       "blocked": "Royal Mail refused the sign-in from this connection. Its bot protection may have flagged this connection, or a temporary login block is active — please wait a while before trying again.",
-      "invalid_session": "Royal Mail rejected the session cookie. Sign in to royalmail.com in your browser, then copy a fresh one (format name=value, starting with SSESS)."
+      "invalid_session": "Royal Mail rejected the session cookie. Sign in to royalmail.com in your browser, then copy a fresh one (format name=value, starting with SSESS).",
+      "invalid_link": "Royal Mail did not sign in through that link. Request a fresh \"forgotten password\" email on royalmail.com and paste the new link without opening it."
     },
     "abort": {
       "already_configured": "That Royal Mail account is already set up.",

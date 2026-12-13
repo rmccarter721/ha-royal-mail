@@ -29,7 +29,7 @@ import logging
 import re
 import time
 from typing import Any, Literal
-from urllib.parse import quote, urlsplit
+from urllib.parse import quote, urljoin, urlsplit
 
 from curl_cffi import CurlError
 from curl_cffi.requests import AsyncSession, Response
@@ -45,11 +45,11 @@ HttpMethod = Literal[
 
 WEB_URL = "https://www.royalmail.com"
 LOGIN_URL = f"{WEB_URL}/login"
-# The login form is posted to Drupal's native route, not the /login alias:
-# Akamai's rule refuses POSTs to /login outright for connections it has
-# flagged (edge 403 before credentials are checked), while POSTs to
-# /user/login are processed normally. Verified against the live site.
-LOGIN_POST_URL = f"{WEB_URL}/user/login"
+# POSTs to /login and its variants are the only way Drupal processes the
+# login form. Akamai refuses them from connections it has flagged, so the
+# config flow also accepts the one-time login link from the site's
+# "forgotten password" email and a pasted session cookie — both GET-only
+# (async_verify_login_link / async_verify_session_cookie).
 CONFIG_URL = f"{WEB_URL}/spalp/rml_track_and_trace/json"
 TRACK_PAGE_URL = f"{WEB_URL}/track-your-item"
 # suite: allow browser user-agent (Akamai serves a bot challenge instead of the
@@ -343,6 +343,41 @@ class RoyalMailApiClient:
             raise RoyalMailAuthError("Royal Mail rejected the session cookie") from err
         return {"userId": self.user_id, "email": self._email}
 
+    async def async_verify_login_link(self, link_url: str) -> dict[str, Any]:
+        """Sign in through a one-time password-reset link (GETs only).
+
+        Drupal's one-time login grants a session without posting the login
+        form, so it works even while the edge refuses POSTs to ``/login``.
+        The link must be pasted unopened: it signs in exactly once.
+        """
+        host = urlsplit(link_url).hostname or ""
+        if host != "royalmail.com" and not host.endswith(".royalmail.com"):
+            raise ValueError("not a royalmail.com link")
+        page = await self._request("GET", link_url, headers=_page_headers())
+        if page.status_code >= 400:
+            raise RoyalMailApiError(
+                f"one-time login link returned HTTP {page.status_code}",
+                status_code=page.status_code,
+            )
+        if not self._has_web_session():
+            # The emailed link shows a confirm page whose button carries the
+            # one-time login route; follow it (still only GETs).
+            match = re.search(r'href="([^"]*user/reset/[^"]*/login[^"]*)"', page.text)
+            if not match:
+                raise RoyalMailAuthError(
+                    "the one-time link did not sign us in (already used?)"
+                )
+            await self._request(
+                "GET", urljoin(WEB_URL, match.group(1)), headers=_page_headers()
+            )
+            if not self._has_web_session():
+                raise RoyalMailAuthError(
+                    "the one-time link did not sign us in (already used?)"
+                )
+        await self._async_load_config(force=True)
+        await self._mint_token()
+        return {"userId": self.user_id, "email": self._email}
+
     async def async_login(self) -> dict[str, Any]:
         """Sign in and return the account this entry belongs to."""
         await self._async_sign_in()
@@ -506,7 +541,7 @@ class RoyalMailApiClient:
             raise RoyalMailApiError("login form not found")
         return await self._request(
             "POST",
-            LOGIN_POST_URL,
+            LOGIN_URL,
             data={
                 "name": self._email,
                 "pass": self._password,

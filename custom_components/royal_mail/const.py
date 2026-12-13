@@ -116,6 +116,7 @@ TRACKING_URL = (
 # logins for up to hours.
 CONF_SESSION = "session"
 CONF_SESSION_COOKIE = "session_cookie"
+CONF_LOGIN_LINK = "login_link"
 
 # Delivered-parcels retention: keep delivered parcels visible for the last N
 # days, or keep only the N most recent — identical across the suite.

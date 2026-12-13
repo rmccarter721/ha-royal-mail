@@ -44,6 +44,7 @@ TO_REDACT = {
     "street",
     "email",
     "session_cookie",
+    "login_link",
     "name",
     "driver",
     "signature",

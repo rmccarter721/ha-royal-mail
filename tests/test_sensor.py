@@ -12,6 +12,7 @@ from custom_components.royal_mail.sensor import (
     RoyalMailLastUpdateSensor,
     RoyalMailNextDeliverySensor,
     RoyalMailParcelSensor,
+    parcel_display_name,
 )
 
 
@@ -179,3 +180,12 @@ def test_last_update_sensor():
     coordinator.last_success_time = moment
     sensor = RoyalMailLastUpdateSensor(coordinator, _entry())
     assert sensor.native_value == moment
+
+
+def test_a_parcel_is_named_by_its_contents_and_code(hass):
+    """The dashboard lists parcels by this name, so it must read usefully."""
+    assert parcel_display_name("386656972875", "Dehumidifier") == (
+        "Dehumidifier · 386656972875"
+    )
+    assert parcel_display_name("386656972875", None) == "386656972875"
+    assert parcel_display_name("386656972875", "   ") == "386656972875"

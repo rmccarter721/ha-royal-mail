@@ -25,6 +25,7 @@ from .const import (
     CONF_BACKEND,
     CONF_INCLUDE_HISTORY,
     CONF_LAST_CHECKED,
+    CONF_LAST_RECORDS,
     CONF_SESSION,
     CONF_TRACKING_CODES,
     DEFAULT_INCLUDE_HISTORY,
@@ -278,6 +279,23 @@ class RoyalMailCoordinator(DataUpdateCoordinator[list[dict]]):
         return min(pool, key=lambda code: float(last_checked.get(code) or 0))
 
     @callback
+    def _remember_records(self, raws: list[dict]) -> None:
+        """Persist the last known record per code so a restart keeps the parcels."""
+        records = {
+            str(raw.get("_requested_code") or raw.get("trackingNumber")): raw
+            for raw in raws
+            if raw.get("_requested_code") or raw.get("trackingNumber")
+        }
+        if not records:
+            return
+        if records == (self.config_entry.data.get(CONF_LAST_RECORDS) or {}):
+            return
+        self.hass.config_entries.async_update_entry(
+            self.config_entry,
+            data={**self.config_entry.data, CONF_LAST_RECORDS: records},
+        )
+
+    @callback
     def _note_checked(self, code: str) -> None:
         """Remember when a code was last checked live (survives restarts)."""
         last_checked = dict(self.config_entry.data.get(CONF_LAST_CHECKED) or {})
@@ -349,6 +367,7 @@ class RoyalMailCoordinator(DataUpdateCoordinator[list[dict]]):
                 )
                 if refresh:
                     self._note_checked(refresh)
+                self._remember_records(raws)
 
             else:
                 raws = await cast(RoyalMailApiClient, self._client).async_get_parcels()

@@ -87,6 +87,16 @@ async def async_setup_entry(
     async_add_entities(entities)
 
 
+def parcel_display_name(barcode: str, contents: str | None) -> str:
+    """Name a parcel by what is in it, falling back to its code alone.
+
+    The dashboard lists parcels by this name, so a tracked code reads as
+    "Dehumidifier · 386656972875" instead of a bare barcode.
+    """
+    text = (contents or "").strip()
+    return f"{text} · {barcode}" if text else barcode
+
+
 class RoyalMailIncomingParcelsSensor(
     CoordinatorEntity[RoyalMailCoordinator], SensorEntity
 ):
@@ -178,6 +188,12 @@ class RoyalMailParcelSensor(CoordinatorEntity[RoyalMailCoordinator], SensorEntit
             if parcel.get("barcode") == self._barcode:
                 return parcel
         return None
+
+    @property
+    def name(self) -> str:
+        """Name the parcel by its contents and code, e.g. "Shoes · AB12"."""
+        parcel = self._get_parcel()
+        return parcel_display_name(self._barcode, (parcel or {}).get("contents"))
 
     @property
     def native_value(self) -> str | None:

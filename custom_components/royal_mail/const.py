@@ -128,6 +128,10 @@ CONF_LAST_CHECKED = "last_checked"
 # up to ~4 hours unless a request carries extra fields; a postcode makes
 # every poll a live carrier check.
 CONF_POSTAL_CODE = "postal_code"
+# Last known record per code, so the parcels survive a restart instead
+# of reappearing one poll at a time (the lookup budget allows one live
+# check per poll).
+CONF_LAST_RECORDS = "last_records"
 # One live aggregator lookup per poll, just over the anonymous tier's
 # rolling-hour reset so consecutive polls never collide with it.
 PARCELSAPP_POLL_MINUTES = 65

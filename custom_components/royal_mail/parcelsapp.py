@@ -188,6 +188,16 @@ class ParcelsAppClient:
             raise RoyalMailApiError(f"ParcelsApp tool {name} returned no data")
         return structured
 
+    def seed(self, records: dict[str, dict[str, Any]]) -> None:
+        """Preload last-known records (persisted across a restart).
+
+        They are stored as stale, so the next poll refreshes the code whose
+        turn it is instead of trusting them.
+        """
+        for code, record in (records or {}).items():
+            if isinstance(record, dict) and code not in _result_cache:
+                _result_cache[code] = (0.0, record)
+
     def last_record(self, code: str) -> dict[str, Any] | None:
         """Return the newest record for a code, however old.
 

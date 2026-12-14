@@ -15,6 +15,7 @@ from .api import RoyalMailApiClient, RoyalMailApiError, RoyalMailAuthError
 from .const import (
     BACKEND_PARCELSAPP,
     CONF_BACKEND,
+    CONF_LAST_RECORDS,
     CONF_POSTAL_CODE,
     CONF_SESSION,
     DOMAIN,
@@ -50,6 +51,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: RoyalMailConfigEntry) ->
             postal_code=entry.options.get(CONF_POSTAL_CODE)
             or entry.data.get(CONF_POSTAL_CODE)
         )
+        client.seed(entry.data.get(CONF_LAST_RECORDS) or {})
         account = {"userId": "", "email": entry.title}
     else:
         client = RoyalMailApiClient(

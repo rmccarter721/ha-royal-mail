@@ -61,7 +61,13 @@ class FakeSession:
         self.calls = []
 
     async def request(self, method, url, **kwargs):
-        self.calls.append((method, url, kwargs.get("json")))
+        body = kwargs.get("json") or {}
+        # The initialized message is a notification: the server answers 202
+        # with no body and it must not consume a queued result.
+        if "id" not in body:
+            self.calls.append((method, url, body))
+            return FakeResponse(202, "")
+        self.calls.append((method, url, body))
         if not self.responses:
             raise AssertionError("unexpected MCP request")
         response = self.responses.pop(0)
@@ -90,7 +96,6 @@ async def test_lookup_initializes_and_waits_for_result():
     session = FakeSession(
         [
             rpc_result({"protocolVersion": "2025-06-18"}),  # initialize
-            rpc_result({}),  # notifications/initialized
             tool_result(
                 {"state": "pending", "requestToken": "tok", "retryAfterSeconds": 0}
             ),
@@ -116,7 +121,6 @@ async def test_lookup_uses_cache_on_a_second_call():
     session = FakeSession(
         [
             rpc_result({"protocolVersion": "2025-06-18"}),
-            rpc_result({}),
             tool_result(RECORD),
         ]
     )
@@ -139,7 +143,6 @@ async def test_lookup_handles_sse_and_complete_answer():
         session=FakeSession(
             [
                 rpc_result({"protocolVersion": "x"}),
-                rpc_result({}),
                 FakeResponse(200, sse),
             ]
         ),
@@ -174,9 +177,7 @@ async def test_lookup_errors_when_result_stays_pending():
 
 
 async def test_get_parcels_returns_one_record_per_code():
-    session = FakeSession(
-        [rpc_result({"protocolVersion": "x"}), rpc_result({}), tool_result(RECORD)]
-    )
+    session = FakeSession([rpc_result({"protocolVersion": "x"}), tool_result(RECORD)])
     client = ParcelsAppClient(session=session, now=lambda: 1000)
     assert await client.async_get_parcels([CODE]) == [RECORD]
 
@@ -218,3 +219,69 @@ def test_mapping_without_events():
     parcel = normalize_parcelsapp_parcel({"trackingNumber": CODE, "status": "transit"})
     assert parcel["raw_status"] is None
     assert parcel["delivered_at"] is None
+
+
+# ---------------------------------------------------------------------------
+# round-robin over several parcels
+# ---------------------------------------------------------------------------
+
+
+def _record(code, status="transit"):
+    return {**RECORD, "trackingNumber": code, "status": status}
+
+
+async def test_only_the_requested_code_is_looked_up_live():
+    """One live lookup per poll: the rest come from cache."""
+    session = FakeSession(
+        [
+            rpc_result({"protocolVersion": "x"}),
+            tool_result(_record("A")),
+            tool_result(_record("B")),
+            tool_result(_record("C")),
+            tool_result(_record("B")),
+        ]
+    )
+    client = ParcelsAppClient(session=session, now=lambda: 1000)
+    await client.async_lookup("A")  # warm the cache for all three
+    await client.async_lookup("B")
+    await client.async_lookup("C")
+    session.calls.clear()
+
+    records = await client.async_get_parcels(["A", "B", "C"], refresh_code="B")
+
+    assert [r["trackingNumber"] for r in records] == ["A", "B", "C"]
+    # The cached B is bypassed by force, so only one live lookup happens.
+    assert len(session.calls) == 1
+    assert session.calls[0][2]["params"]["arguments"] == {"tracking_number": "B"}
+
+
+async def test_a_code_without_cache_is_skipped_while_another_refreshes():
+    """A brand-new code waits its turn instead of blowing the hourly limit."""
+    session = FakeSession(
+        [
+            rpc_result({"protocolVersion": "x"}),
+            tool_result(_record("A")),
+            tool_result(_record("A")),
+        ]
+    )
+    client = ParcelsAppClient(session=session, now=lambda: 1000)
+    await client.async_lookup("A")
+    session.calls.clear()
+
+    records = await client.async_get_parcels(["A", "B"], refresh_code="A")
+
+    assert [r["trackingNumber"] for r in records] == ["A"]
+    assert len(session.calls) == 1
+
+
+async def test_without_a_refresh_code_every_code_is_looked_up():
+    session = FakeSession(
+        [
+            rpc_result({"protocolVersion": "x"}),
+            tool_result(_record("A")),
+            tool_result(_record("B")),
+        ]
+    )
+    client = ParcelsAppClient(session=session, now=lambda: 1000)
+    records = await client.async_get_parcels(["A", "B"])
+    assert [r["trackingNumber"] for r in records] == ["A", "B"]

@@ -10,6 +10,7 @@ from pytest_homeassistant_custom_component.common import MockConfigEntry
 from custom_components.royal_mail.const import (
     BACKEND_PARCELSAPP,
     CONF_BACKEND,
+    CONF_LAST_CHECKED,
     CONF_TRACKING_CODE,
     CONF_TRACKING_CODES,
     DOMAIN,
@@ -119,3 +120,57 @@ async def test_track_and_untrack_services(hass):
             blocking=True,
         )
     assert CODE not in entry.options[CONF_TRACKING_CODES]
+
+
+async def test_round_robin_refreshes_the_stalest_parcel(hass):
+    """Each poll refreshes one parcel: the one checked longest ago."""
+    entry = _entry(["A", "B", "C"])
+    entry.add_to_hass(hass)
+    # A was checked most recently, C least: C must go first.
+    hass.config_entries.async_update_entry(
+        entry,
+        data={
+            **entry.data,
+            CONF_LAST_CHECKED: {"A": 300.0, "B": 200.0, "C": 100.0},
+        },
+    )
+
+    calls = []
+
+    async def fake_get_parcels(_self, codes, *, refresh_code=None):
+        calls.append(refresh_code)
+        return []
+
+    with patch(
+        "custom_components.royal_mail.parcelsapp.ParcelsAppClient.async_get_parcels",
+        new=fake_get_parcels,
+    ):
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+
+    assert calls == ["C"]
+    assert entry.data[CONF_LAST_CHECKED]["C"] > 100.0
+
+
+async def test_delivered_parcels_do_not_use_up_the_hourly_lookup(hass):
+    """With a delivered parcel present, an active one is refreshed instead."""
+    entry = _entry(["DONE", "LIVE"])
+    entry.add_to_hass(hass)
+
+    delivered = {"trackingNumber": "DONE", "status": "delivered", "events": []}
+    active = {"trackingNumber": "LIVE", "status": "transit", "events": []}
+    calls = []
+
+    async def fake_get_parcels(_self, codes, *, refresh_code=None):
+        calls.append(refresh_code)
+        return [delivered, active]
+
+    with patch(
+        "custom_components.royal_mail.parcelsapp.ParcelsAppClient.async_get_parcels",
+        new=fake_get_parcels,
+    ):
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+        entry.runtime_data.coordinator._refresh_code(["DONE", "LIVE"])
+
+    assert entry.runtime_data.coordinator._refresh_code(["DONE", "LIVE"]) == "LIVE"

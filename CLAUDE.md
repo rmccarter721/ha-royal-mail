@@ -57,8 +57,14 @@ asks ParcelsApp's **keyless MCP tool** (`track_shipment` →
 account, no credentials, no captcha. It is a **temporary workaround** with
 third-party data: local use only, never publish it as the suite's Royal Mail
 integration (the suite requires the carrier's own tracking data). The
-anonymous tier allows one live number per rolling hour per IP; results are
-cached locally for an hour, and the coordinator polls every two hours.
+anonymous tier allows one live number per rolling hour per IP, so the
+coordinator **polls every 65 minutes and refreshes exactly one code per poll**
+— the one checked longest ago (`CONF_LAST_CHECKED` in the entry data, so the
+order survives restarts). Other codes are answered from a one-hour cache and
+cost nothing; parcels in a final state (delivered/returned/cancelled/archive)
+are skipped while any active parcel is waiting, so the allowance goes where
+it can still change. A brand-new code waits its turn rather than spending a
+second live lookup.
 `normalize_parcelsapp_parcel()` maps its seven statuses onto the same
 canonical contract, so all sensors, events and automations are unchanged.
 

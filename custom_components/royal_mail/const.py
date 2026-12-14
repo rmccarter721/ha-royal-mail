@@ -123,6 +123,10 @@ BACKEND_ACCOUNT = "account"
 BACKEND_PARCELSAPP = "parcelsapp"
 CONF_BACKEND = "backend"
 CONF_TRACKING_CODES = "tracking_codes"
+CONF_LAST_CHECKED = "last_checked"
+# One live aggregator lookup per poll, just over the anonymous tier's
+# rolling-hour reset so consecutive polls never collide with it.
+PARCELSAPP_POLL_MINUTES = 65
 CONF_LOGIN_LINK = "login_link"
 
 # Delivered-parcels retention: keep delivered parcels visible for the last N

@@ -3,7 +3,10 @@
 > POSTs are refused by bot protection). The `parcelsapp` setup mode below is a
 > **temporary workaround** that looks up tracking codes through a third-party
 > aggregator, with **no Royal Mail account, no captcha and no registration**
-> (free keyless tier: one live code per hour per IP). It is not the carrier's
+> (free keyless tier: one live code per hour per IP, so the integration
+> refreshes **one parcel per 65-minute poll**, taking them in turn — the one
+> checked longest ago first — and skips parcels that are already delivered).
+> It is not the carrier's
 > own data and is not intended for the ha-parcel-integrations suite; switch
 > back to `account` mode once Royal Mail's APIs work again.
 

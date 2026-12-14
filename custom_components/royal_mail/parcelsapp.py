@@ -37,7 +37,18 @@ TOOL_RESULT = "get_tracking_result"
 LIVE_LIMIT_SECONDS = 3600
 MAX_RESULT_WAITS = 12
 
+# Statuses after which ParcelsApp publishes nothing more, so a live lookup on
+# them would waste the hourly allowance.
+FINAL_STATUSES = frozenset({"delivered", "returned", "cancelled", "archive"})
+
 _result_cache: dict[str, tuple[float, dict[str, Any]]] = {}
+
+
+def _is_final(record: dict[str, Any] | None) -> bool:
+    """Whether a cached record is in a state that will not change again."""
+    if not record:
+        return False
+    return str(record.get("status") or "").casefold() in FINAL_STATUSES
 
 
 def parse_codes(value: object) -> list[str]:
@@ -168,15 +179,22 @@ class ParcelsAppClient:
             raise RoyalMailApiError(f"ParcelsApp tool {name} returned no data")
         return structured
 
-    async def async_lookup(self, code: str) -> dict[str, Any]:
+    def cached(self, code: str) -> dict[str, Any] | None:
+        """Return a cached record that is still fresh, else ``None``."""
+        cached = _result_cache.get(code)
+        if cached and self._now() - cached[0] < LIVE_LIMIT_SECONDS:
+            return cached[1]
+        return None
+
+    async def async_lookup(self, code: str, *, force: bool = False) -> dict[str, Any]:
         """Look up one code, waiting for the asynchronous result.
 
         Results cached within ``LIVE_LIMIT_SECONDS`` are returned immediately
         and do not consume the anonymous one-live-number-per-hour allowance.
+        ``force`` skips that cache and performs a live lookup.
         """
-        cached = _result_cache.get(code)
-        if cached and self._now() - cached[0] < LIVE_LIMIT_SECONDS:
-            return cached[1]
+        if not force and (hit := self.cached(code)) is not None:
+            return hit
 
         await self._async_initialize()
         started = await self._tool(TOOL_TRACK, {"tracking_number": code})
@@ -198,6 +216,24 @@ class ParcelsAppClient:
         _result_cache[code] = (self._now(), record)
         return record
 
-    async def async_get_parcels(self, codes: list[str]) -> list[dict[str, Any]]:
-        """Look up every configured code, returning ParcelsApp records."""
-        return [await self.async_lookup(code) for code in codes]
+    async def async_get_parcels(
+        self, codes: list[str], *, refresh_code: str | None = None
+    ) -> list[dict[str, Any]]:
+        """Return records for every code, refreshing at most one live.
+
+        The anonymous tier allows one live lookup per rolling hour per IP, so
+        a poll refreshes a single code (``refresh_code``) and answers the rest
+        from cache. A code with no cache yet is looked up live only when no
+        refresh was requested, which covers the first run for a single code.
+        """
+        records: list[dict[str, Any]] = []
+        for code in codes:
+            if code == refresh_code:
+                records.append(await self.async_lookup(code, force=True))
+                continue
+            hit = self.cached(code)
+            if hit is not None:
+                records.append(hit)
+            elif refresh_code is None:
+                records.append(await self.async_lookup(code))
+        return records

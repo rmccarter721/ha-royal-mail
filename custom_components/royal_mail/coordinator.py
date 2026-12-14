@@ -24,6 +24,7 @@ from .const import (
     BACKEND_PARCELSAPP,
     CONF_BACKEND,
     CONF_INCLUDE_HISTORY,
+    CONF_LAST_CHECKED,
     CONF_SESSION,
     CONF_TRACKING_CODES,
     DEFAULT_INCLUDE_HISTORY,
@@ -31,6 +32,7 @@ from .const import (
     HOT_INTERVAL_MINUTES,
     HOT_LOOKAHEAD_HOURS,
     MID_INTERVAL_MINUTES,
+    PARCELSAPP_POLL_MINUTES,
     QUIET_WINDOW_END_HOUR,
     QUIET_WINDOW_START_HOUR,
     STAGGER_MINUTES,
@@ -43,7 +45,7 @@ from .parcels import (
     normalize_parcelsapp_parcel,
     sort_parcels_by_ts,
 )
-from .parcelsapp import ParcelsAppClient
+from .parcelsapp import FINAL_STATUSES, ParcelsAppClient
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -233,6 +235,43 @@ class RoyalMailCoordinator(DataUpdateCoordinator[list[dict]]):
             self.config_entry.options.get(CONF_INCLUDE_HISTORY, DEFAULT_INCLUDE_HISTORY)
         )
 
+    def _tracking_codes(self) -> list[str]:
+        """The configured codes, options first then entry data."""
+        codes = self.config_entry.options.get(CONF_TRACKING_CODES)
+        if codes is None:
+            codes = self.config_entry.data.get(CONF_TRACKING_CODES) or []
+        return list(codes)
+
+    def _refresh_code(self, codes: list[str]) -> str | None:
+        """Pick the parcel to check live this poll.
+
+        Round-robin: the code checked longest ago wins, so with N parcels each
+        one refreshes every N polls. Parcels in a final state (delivered,
+        returned, cancelled, archive) are skipped while any active parcel is
+        waiting, so the hourly allowance goes where it can still change.
+        """
+        if not codes:
+            return None
+        last_checked = self.config_entry.data.get(CONF_LAST_CHECKED) or {}
+        known = {
+            parcel["barcode"]: parcel["status"]
+            for parcel in [*(self.data or []), *self.delivered]
+            if parcel.get("barcode")
+        }
+        active = [code for code in codes if known.get(code) not in FINAL_STATUSES]
+        pool = active or codes
+        return min(pool, key=lambda code: float(last_checked.get(code) or 0))
+
+    @callback
+    def _note_checked(self, code: str) -> None:
+        """Remember when a code was last checked live (survives restarts)."""
+        last_checked = dict(self.config_entry.data.get(CONF_LAST_CHECKED) or {})
+        last_checked[code] = dt_util.utcnow().timestamp()
+        self.hass.config_entries.async_update_entry(
+            self.config_entry,
+            data={**self.config_entry.data, CONF_LAST_CHECKED: last_checked},
+        )
+
     def _next_poll(self, now: datetime, tier_minutes: int) -> timedelta:
         """Next poll interval for this backend.
 
@@ -240,7 +279,9 @@ class RoyalMailCoordinator(DataUpdateCoordinator[list[dict]]):
         parcels every 2-4 hours; use two, without the account's quiet window.
         """
         if self.backend == BACKEND_PARCELSAPP:
-            return timedelta(hours=2)
+            # One live lookup per poll, just over the anonymous tier's hourly
+            # reset so consecutive polls never collide with it.
+            return timedelta(minutes=PARCELSAPP_POLL_MINUTES)
         return _next_update_interval(now, tier_minutes, self.config_entry.entry_id)
 
     async def _async_update_data(self) -> list[dict]:
@@ -286,12 +327,14 @@ class RoyalMailCoordinator(DataUpdateCoordinator[list[dict]]):
         """
         try:
             if self.backend == BACKEND_PARCELSAPP:
-                codes = self.config_entry.options.get(CONF_TRACKING_CODES)
-                if codes is None:
-                    codes = self.config_entry.data.get(CONF_TRACKING_CODES) or []
+                codes = self._tracking_codes()
+                refresh = self._refresh_code(codes)
                 raws = await cast(ParcelsAppClient, self._client).async_get_parcels(
-                    codes
+                    codes, refresh_code=refresh
                 )
+                if refresh:
+                    self._note_checked(refresh)
+
             else:
                 raws = await cast(RoyalMailApiClient, self._client).async_get_parcels()
         except RoyalMailAuthError as err:

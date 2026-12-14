@@ -4,13 +4,14 @@
     "step": {
       "user": {
         "title": "Set up Royal Mail",
-        "description": "Royal Mail's own APIs are not working reliably. Choose 'account' to sign in and read the account's tracked items, or 'parcelsapp' to add tracking codes using a temporary third-party aggregator (no account, no captcha).",
+        "description": "Royal Mail's own APIs are not working reliably. Choose 'account' to sign in and read the account's tracked items, or 'parcelsapp' to add tracking codes using a temporary third-party aggregator (no account, no captcha). A destination postcode makes each check a live lookup instead of a cached one.",
         "data": {
           "email": "E-mail address",
           "password": "Password",
           "login_link": "One-time login link (optional)",
           "backend": "Setup method",
-          "tracking_codes": "Tracking codes (comma-separated)"
+          "tracking_codes": "Tracking codes (comma-separated)",
+          "postal_code": "Destination postcode (optional)"
         }
       },
       "reauth_confirm": {
@@ -56,7 +57,8 @@
             "name": "Tracked parcels",
             "description": "Codes to check periodically through the temporary aggregator.",
             "data": {
-              "tracking_codes": "Tracking codes (comma-separated)"
+              "tracking_codes": "Tracking codes (comma-separated)",
+              "postal_code": "Destination postcode (optional)"
             }
           }
         }

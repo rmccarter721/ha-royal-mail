@@ -63,11 +63,20 @@ class ParcelsAppClient:
     """Look up tracking codes through the keyless ParcelsApp MCP endpoint."""
 
     def __init__(
-        self, session: AsyncSession | None = None, *, now: Any = time.time
+        self,
+        session: AsyncSession | None = None,
+        *,
+        now: Any = time.time,
+        postal_code: str | None = None,
     ) -> None:
-        """Create the client, with an optional injectable HTTP session."""
+        """Create the client, with an optional injectable HTTP session.
+
+        ``postal_code`` is the destination postcode. Passing it makes every
+        lookup a live carrier check instead of a cached answer.
+        """
         self._session = session or AsyncSession(impersonate="chrome")
         self._now = now
+        self._postal_code = postal_code or None
         self._initialized = False
         self._request_id = 0
 
@@ -208,7 +217,10 @@ class ParcelsAppClient:
             return hit
 
         await self._async_initialize()
-        started = await self._tool(TOOL_TRACK, {"tracking_number": code})
+        arguments: dict[str, Any] = {"tracking_number": code}
+        if self._postal_code:
+            arguments["postal_code"] = self._postal_code
+        started = await self._tool(TOOL_TRACK, arguments)
         token = started.get("requestToken")
         if started.get("state") == "complete" or not token:
             record = started

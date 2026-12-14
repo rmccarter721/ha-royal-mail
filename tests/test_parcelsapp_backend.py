@@ -35,6 +35,7 @@ async def test_flow_creates_a_code_entry(hass):
     assert result["data"] == {
         CONF_BACKEND: BACKEND_PARCELSAPP,
         CONF_TRACKING_CODES: [CODE, "CODE2"],
+        "postal_code": "",
     }
 
 

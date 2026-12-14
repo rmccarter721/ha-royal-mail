@@ -4,13 +4,14 @@
     "step": {
       "user": {
         "title": "Royal Mail instellen",
-        "description": "De eigen API's van Royal Mail werken niet betrouwbaar. Kies 'account' om in te loggen en de gevolgde pakketten te lezen, of 'parcelsapp' om trackingcodes toe te voegen via een tijdelijke externe dienst (geen account, geen captcha).",
+        "description": "Royal Mail's own APIs are not working reliably. Choose 'account' to sign in and read the account's tracked items, or 'parcelsapp' to add tracking codes using a temporary third-party aggregator (no account, no captcha). A destination postcode makes each check a live lookup instead of a cached one.",
         "data": {
           "email": "E-mailadres",
           "password": "Wachtwoord",
           "login_link": "Eenmalige inloglink (optioneel)",
           "backend": "Instelmethode",
-          "tracking_codes": "Trackingcodes (komma-gescheiden)"
+          "tracking_codes": "Trackingcodes (komma-gescheiden)",
+          "postal_code": "Destination postcode (optional)"
         }
       },
       "reauth_confirm": {
@@ -56,7 +57,8 @@
             "name": "Tracked parcels",
             "description": "Codes to check periodically through the temporary aggregator.",
             "data": {
-              "tracking_codes": "Tracking codes (comma-separated)"
+              "tracking_codes": "Tracking codes (comma-separated)",
+              "postal_code": "Destination postcode (optional)"
             }
           }
         }

@@ -124,6 +124,10 @@ BACKEND_PARCELSAPP = "parcelsapp"
 CONF_BACKEND = "backend"
 CONF_TRACKING_CODES = "tracking_codes"
 CONF_LAST_CHECKED = "last_checked"
+# Optional destination postcode. The lookup service caches an answer for
+# up to ~4 hours unless a request carries extra fields; a postcode makes
+# every poll a live carrier check.
+CONF_POSTAL_CODE = "postal_code"
 # One live aggregator lookup per poll, just over the anonymous tier's
 # rolling-hour reset so consecutive polls never collide with it.
 PARCELSAPP_POLL_MINUTES = 65

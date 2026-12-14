@@ -12,7 +12,14 @@ from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryAuthFailed, ConfigEntryNotReady
 
 from .api import RoyalMailApiClient, RoyalMailApiError, RoyalMailAuthError
-from .const import BACKEND_PARCELSAPP, CONF_BACKEND, CONF_SESSION, DOMAIN, PLATFORMS
+from .const import (
+    BACKEND_PARCELSAPP,
+    CONF_BACKEND,
+    CONF_POSTAL_CODE,
+    CONF_SESSION,
+    DOMAIN,
+    PLATFORMS,
+)
 from .contents import ContentsStore
 from .coordinator import RoyalMailCoordinator
 from .parcelsapp import ParcelsAppClient
@@ -39,7 +46,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: RoyalMailConfigEntry) ->
     client: RoyalMailApiClient | ParcelsAppClient
     if backend == BACKEND_PARCELSAPP:
         # Temporary workaround backend: no account, no session, no login.
-        client = ParcelsAppClient()
+        client = ParcelsAppClient(
+            postal_code=entry.options.get(CONF_POSTAL_CODE)
+            or entry.data.get(CONF_POSTAL_CODE)
+        )
         account = {"userId": "", "email": entry.title}
     else:
         client = RoyalMailApiClient(

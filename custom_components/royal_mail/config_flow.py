@@ -26,6 +26,7 @@ from .const import (
     CONF_DELIVERED_FILTER_AMOUNT,
     CONF_DELIVERED_FILTER_TYPE,
     CONF_LOGIN_LINK,
+    CONF_POSTAL_CODE,
     CONF_SESSION,
     CONF_TRACKING_CODES,
     DEFAULT_DELIVERED_FILTER_AMOUNT,
@@ -74,6 +75,7 @@ _USER_SCHEMA = vol.Schema(
         vol.Optional(CONF_PASSWORD, default=""): _PASSWORD_SELECTOR,
         vol.Optional(CONF_LOGIN_LINK): str,
         vol.Optional(CONF_TRACKING_CODES): str,
+        vol.Optional(CONF_POSTAL_CODE): str,
     }
 )
 
@@ -139,6 +141,9 @@ class RoyalMailConfigFlow(ConfigFlow, domain=DOMAIN):
                     data={
                         CONF_BACKEND: BACKEND_PARCELSAPP,
                         CONF_TRACKING_CODES: codes,
+                        CONF_POSTAL_CODE: (
+                            user_input.get(CONF_POSTAL_CODE) or ""
+                        ).strip(),
                     },
                     options={
                         CONF_DELIVERED_FILTER_TYPE: DEFAULT_DELIVERED_FILTER_TYPE,
@@ -247,9 +252,11 @@ class RoyalMailOptionsFlowHandler(OptionsFlowWithReload):
                 ),
             }
             if self.config_entry.data.get(CONF_BACKEND) == BACKEND_PARCELSAPP:
+                parcels = user_input.get("parcels") or {}
                 data[CONF_TRACKING_CODES] = parse_codes(
-                    (user_input.get("parcels") or {}).get(CONF_TRACKING_CODES)
+                    parcels.get(CONF_TRACKING_CODES)
                 )
+                data[CONF_POSTAL_CODE] = (parcels.get(CONF_POSTAL_CODE) or "").strip()
             return self.async_create_entry(title="", data=data)
             # OptionsFlowWithReload reloads once the new options are saved.
 
@@ -266,6 +273,13 @@ class RoyalMailOptionsFlowHandler(OptionsFlowWithReload):
                     {
                         vol.Required(
                             CONF_TRACKING_CODES, default=", ".join(stored)
+                        ): str,
+                        vol.Optional(
+                            CONF_POSTAL_CODE,
+                            default=current.get(
+                                CONF_POSTAL_CODE,
+                                self.config_entry.data.get(CONF_POSTAL_CODE, ""),
+                            ),
                         ): str,
                     }
                 ),

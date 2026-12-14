@@ -227,13 +227,22 @@ class ParcelsAppClient:
         refresh was requested, which covers the first run for a single code.
         """
         records: list[dict[str, Any]] = []
+        failed = 0
         for code in codes:
-            if code == refresh_code:
-                records.append(await self.async_lookup(code, force=True))
-                continue
-            hit = self.cached(code)
-            if hit is not None:
-                records.append(hit)
-            elif refresh_code is None:
-                records.append(await self.async_lookup(code))
+            try:
+                if code == refresh_code:
+                    records.append(await self.async_lookup(code, force=True))
+                    continue
+                hit = self.cached(code)
+                if hit is not None:
+                    records.append(hit)
+                elif refresh_code is None:
+                    records.append(await self.async_lookup(code))
+            except RoyalMailApiError as err:
+                # One unknown or failing code must not take the whole entry
+                # down; the other parcels keep updating.
+                failed += 1
+                _LOGGER.warning("Could not look up %s: %s", code, err)
+        if codes and failed == len(codes) and not records:
+            raise RoyalMailApiError("ParcelsApp could not look up any tracking code")
         return records

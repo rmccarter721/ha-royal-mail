@@ -285,3 +285,26 @@ async def test_without_a_refresh_code_every_code_is_looked_up():
     client = ParcelsAppClient(session=session, now=lambda: 1000)
     records = await client.async_get_parcels(["A", "B"])
     assert [r["trackingNumber"] for r in records] == ["A", "B"]
+
+
+async def test_one_bad_code_does_not_break_the_others():
+    """An unknown code must not take the whole entry down."""
+    session = FakeSession(
+        [
+            rpc_result({"protocolVersion": "x"}),
+            tool_result(_record("A")),
+            rpc_result({"isError": True}),
+        ]
+    )
+    client = ParcelsAppClient(session=session, now=lambda: 1000)
+    records = await client.async_get_parcels(["A", "BAD"])
+    assert [r["trackingNumber"] for r in records] == ["A"]
+
+
+async def test_every_code_failing_raises():
+    session = FakeSession(
+        [rpc_result({"protocolVersion": "x"}), rpc_result({"isError": True})]
+    )
+    client = ParcelsAppClient(session=session, now=lambda: 1000)
+    with pytest.raises(RoyalMailApiError):
+        await client.async_get_parcels(["BAD"])

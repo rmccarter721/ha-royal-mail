@@ -32,6 +32,7 @@ SERVICE_UNTRACK_PARCEL = "untrack_parcel"
 _PARCEL_SCHEMA = vol.Schema(
     {
         vol.Required(CONF_TRACKING_CODE): cv.string,
+        vol.Optional(CONF_CONTENTS): cv.string,
         vol.Optional(CONF_CONFIG_ENTRY_ID): cv.string,
     }
 )
@@ -65,6 +66,7 @@ def async_setup_services(hass: HomeAssistant) -> None:
         return entries
 
     async def _change_codes(call: ServiceCall, *, add: bool) -> None:
+        """Add or remove a code, then reload; ``contents`` is applied after."""
         code = normalize_code(call.data[CONF_TRACKING_CODE])
         if not code:
             raise ServiceValidationError("A tracking code is required")
@@ -82,6 +84,11 @@ def async_setup_services(hass: HomeAssistant) -> None:
                 entry, options={**entry.options, CONF_TRACKING_CODES: current}
             )
             await hass.config_entries.async_reload(entry.entry_id)
+            # The reload replaced runtime_data, so look the coordinator up again.
+            if add and (contents := call.data.get(CONF_CONTENTS)) is not None:
+                store = entry.runtime_data.coordinator.contents_store
+                if store.async_set(code, contents):
+                    entry.runtime_data.coordinator.async_reapply_contents()
 
     async def _track_parcel(call: ServiceCall) -> None:
         await _change_codes(call, add=True)

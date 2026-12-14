@@ -174,3 +174,23 @@ async def test_delivered_parcels_do_not_use_up_the_hourly_lookup(hass):
         entry.runtime_data.coordinator._refresh_code(["DONE", "LIVE"])
 
     assert entry.runtime_data.coordinator._refresh_code(["DONE", "LIVE"]) == "LIVE"
+
+
+async def test_track_parcel_accepts_a_contents_note(hass):
+    """The dashboard's "what is it" field must be accepted by the service."""
+    entry = _entry()
+    entry.add_to_hass(hass)
+    with patch(CLIENT, new=AsyncMock(return_value=[RECORD])):
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+
+    with patch(CLIENT, new=AsyncMock(return_value=[RECORD])):
+        await hass.services.async_call(
+            DOMAIN,
+            "track_parcel",
+            {CONF_TRACKING_CODE: CODE, "contents": "Running shoes"},
+            blocking=True,
+        )
+
+    store = entry.runtime_data.coordinator.contents_store
+    assert store.get(CODE) == "Running shoes"

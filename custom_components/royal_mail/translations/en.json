@@ -144,6 +144,10 @@
         "tracking_code": {
           "name": "Tracking code",
           "description": "Code to start checking."
+        },
+        "contents": {
+          "name": "Contents",
+          "description": "Optional note describing the parcel."
         }
       }
     },

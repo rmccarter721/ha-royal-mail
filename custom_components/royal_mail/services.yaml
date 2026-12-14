@@ -24,6 +24,11 @@ track_parcel:
       example: "QP549031829GB"
       selector:
         text:
+    contents:
+      required: false
+      example: "Running shoes"
+      selector:
+        text:
     config_entry_id:
       required: false
       selector:

@@ -179,7 +179,9 @@ async def test_lookup_errors_when_result_stays_pending():
 async def test_get_parcels_returns_one_record_per_code():
     session = FakeSession([rpc_result({"protocolVersion": "x"}), tool_result(RECORD)])
     client = ParcelsAppClient(session=session, now=lambda: 1000)
-    assert await client.async_get_parcels([CODE]) == [RECORD]
+    records = await client.async_get_parcels([CODE])
+    assert [r["trackingNumber"] for r in records] == [CODE]
+    assert records[0]["_requested_code"] == CODE
 
 
 def test_mapping_uses_canonical_shape_and_statuses():
@@ -308,3 +310,30 @@ async def test_every_code_failing_raises():
     client = ParcelsAppClient(session=session, now=lambda: 1000)
     with pytest.raises(RoyalMailApiError):
         await client.async_get_parcels(["BAD"])
+
+
+async def test_a_parcel_keeps_its_last_record_between_turns():
+    """With rotation, a code that is not refreshed this poll still appears."""
+    session = FakeSession(
+        [rpc_result({"protocolVersion": "x"}), tool_result(_record("A"))]
+    )
+    client = ParcelsAppClient(session=session, now=lambda: 1000)
+    await client.async_lookup("A")
+
+    # Two hours later: A is stale and not the refresh target, but B is.
+    later = ParcelsAppClient(
+        session=FakeSession(
+            [rpc_result({"protocolVersion": "x"}), tool_result(_record("B"))]
+        ),
+        now=lambda: 1000 + 7200,
+    )
+    records = await later.async_get_parcels(["A", "B"], refresh_code="B")
+    assert sorted(r["trackingNumber"] for r in records) == ["A", "B"]
+    assert {r["_requested_code"] for r in records} == {"A", "B"}
+
+
+async def test_the_requested_code_accompanies_every_record():
+    session = FakeSession([rpc_result({"protocolVersion": "x"}), tool_result(RECORD)])
+    client = ParcelsAppClient(session=session, now=lambda: 1000)
+    records = await client.async_get_parcels([CODE], refresh_code=CODE)
+    assert records[0]["_requested_code"] == CODE

@@ -513,7 +513,8 @@ def normalize_parcelsapp_parcel(raw: dict) -> dict:
     same keys, in the same order, as :func:`normalize_parcel`, so every
     sensor, event and automation works unchanged.
     """
-    code = raw.get("trackingNumber") or ""
+    # The API masks the number ("QP5…29GB"), so the configured code wins.
+    code = raw.get("_requested_code") or raw.get("trackingNumber") or ""
     status = _PARCELSAPP_STATUSES.get(
         str(raw.get("status") or "").casefold(), ParcelStatus.UNKNOWN
     )

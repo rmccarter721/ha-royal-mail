@@ -179,6 +179,17 @@ class ParcelsAppClient:
             raise RoyalMailApiError(f"ParcelsApp tool {name} returned no data")
         return structured
 
+    def last_record(self, code: str) -> dict[str, Any] | None:
+        """Return the newest record for a code, however old.
+
+        With one live lookup per poll, a rotation means most codes are older
+        than the freshness window at every poll. Returning the last known
+        record keeps the parcel and its sensors alive between turns; only the
+        refreshed code gets new data.
+        """
+        cached = _result_cache.get(code)
+        return cached[1] if cached else None
+
     def cached(self, code: str) -> dict[str, Any] | None:
         """Return a cached record that is still fresh, else ``None``."""
         cached = _result_cache.get(code)
@@ -231,13 +242,15 @@ class ParcelsAppClient:
         for code in codes:
             try:
                 if code == refresh_code:
-                    records.append(await self.async_lookup(code, force=True))
+                    record = await self.async_lookup(code, force=True)
+                    records.append({**record, "_requested_code": code})
                     continue
-                hit = self.cached(code)
-                if hit is not None:
-                    records.append(hit)
+                last = self.last_record(code)
+                if last is not None:
+                    records.append({**last, "_requested_code": code})
                 elif refresh_code is None:
-                    records.append(await self.async_lookup(code))
+                    record = await self.async_lookup(code)
+                    records.append({**record, "_requested_code": code})
             except RoyalMailApiError as err:
                 # One unknown or failing code must not take the whole entry
                 # down; the other parcels keep updating.

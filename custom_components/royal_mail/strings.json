@@ -4,11 +4,13 @@
     "step": {
       "user": {
         "title": "Set up Royal Mail",
-        "description": "Sign in with the account you use on the Royal Mail website or app. Your parcels are read from that account. If Royal Mail refuses sign-ins from your connection (bot protection), request a \"forgotten password\" email on royalmail.com and paste its link here without opening it. Royal Mail makes you choose a new password through that link, so the password you enter in this form becomes your Royal Mail password.",
+        "description": "Royal Mail's own APIs are not working reliably. Choose 'account' to sign in and read the account's tracked items, or 'parcelsapp' to add tracking codes using a temporary third-party aggregator (no account, no captcha).",
         "data": {
           "email": "E-mail address",
           "password": "Password",
-          "login_link": "One-time login link (optional)"
+          "login_link": "One-time login link (optional)",
+          "backend": "Setup method",
+          "tracking_codes": "Tracking codes (comma-separated)"
         }
       },
       "reauth_confirm": {
@@ -25,7 +27,8 @@
       "invalid_auth": "Royal Mail rejected these credentials.",
       "cannot_connect": "Could not reach Royal Mail. Please try again.",
       "blocked": "Royal Mail refused the sign-in from this connection. Its bot protection may have flagged this connection, or a temporary login block is active — please wait a while before trying again.",
-      "invalid_link": "Royal Mail did not sign in through that link. Request a fresh \"forgotten password\" email on royalmail.com and paste the new link without opening it."
+      "invalid_link": "Royal Mail did not sign in through that link. Request a fresh \"forgotten password\" email on royalmail.com and paste the new link without opening it.",
+      "invalid_tracking_codes": "Enter at least one tracking code, separated by commas."
     },
     "abort": {
       "already_configured": "That Royal Mail account is already set up.",
@@ -47,6 +50,13 @@
             "data_description": {
               "delivered_filter_type": "Show delivered parcels from the last X days, or limit to the X most recent.",
               "delivered_filter_amount": "Number of days or parcels to show."
+            }
+          },
+          "parcels": {
+            "name": "Tracked parcels",
+            "description": "Codes to check periodically through the temporary aggregator.",
+            "data": {
+              "tracking_codes": "Tracking codes (comma-separated)"
             }
           }
         }
@@ -124,6 +134,26 @@
         "config_entry_id": {
           "name": "Account",
           "description": "The account to store this for. Needed when no account lists the code yet."
+        }
+      }
+    },
+    "track_parcel": {
+      "name": "Track parcel",
+      "description": "Add a tracking code to the temporary tracking-code entry.",
+      "fields": {
+        "tracking_code": {
+          "name": "Tracking code",
+          "description": "Code to start checking."
+        }
+      }
+    },
+    "untrack_parcel": {
+      "name": "Untrack parcel",
+      "description": "Stop checking a tracking code.",
+      "fields": {
+        "tracking_code": {
+          "name": "Tracking code",
+          "description": "Code to stop checking."
         }
       }
     }

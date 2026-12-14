@@ -490,3 +490,66 @@ def _clean(value: Any) -> str | None:
     if not isinstance(value, str):
         return None
     return value.replace("**", "").strip() or None
+
+
+# ParcelsApp's seven normalized statuses -> the suite's eight canonical ones.
+# "arrived" is still in progress (an international arrival, not a pickup), so
+# it maps to in_transit. Unknown values follow the contract too.
+_PARCELSAPP_STATUSES: dict[str, ParcelStatus] = {
+    "transit": ParcelStatus.IN_TRANSIT,
+    "arrived": ParcelStatus.IN_TRANSIT,
+    "pickup": ParcelStatus.AT_PICKUP_POINT,
+    "delivered": ParcelStatus.DELIVERED,
+    "returned": ParcelStatus.RETURNING,
+    "cancelled": ParcelStatus.PROBLEM,
+    "archive": ParcelStatus.UNKNOWN,
+}
+
+
+def normalize_parcelsapp_parcel(raw: dict) -> dict:
+    """Map one ParcelsApp MCP record onto the canonical parcel shape.
+
+    This backend is a temporary workaround (see README). It publishes the
+    same keys, in the same order, as :func:`normalize_parcel`, so every
+    sensor, event and automation works unchanged.
+    """
+    code = raw.get("trackingNumber") or ""
+    status = _PARCELSAPP_STATUSES.get(
+        str(raw.get("status") or "").casefold(), ParcelStatus.UNKNOWN
+    )
+    events = raw.get("events") or []
+    latest = events[0] if events and isinstance(events[0], dict) else {}
+    delivered = status is ParcelStatus.DELIVERED
+    delivered_at = None
+    if delivered and (moment := parse_iso(latest.get("timestamp"))):
+        delivered_at = moment.isoformat()
+
+    sender = None
+    for attribute in raw.get("attributes") or []:
+        if isinstance(attribute, dict) and attribute.get("key") == "sender":
+            sender = _clean(attribute.get("value"))
+
+    return {
+        "carrier": "Royal Mail",
+        "barcode": code,
+        "sender": sender,
+        "receiver": None,
+        "contents": None,
+        "status": status,
+        "raw_status": (
+            _clean(raw.get("statusLabel")) or _clean(latest.get("description"))
+        ),
+        "delivered": delivered,
+        "delivered_at": delivered_at,
+        # ParcelsApp's MCP result carries no trustworthy delivery window.
+        "planned_from": None,
+        "planned_to": None,
+        "pickup": status is ParcelStatus.AT_PICKUP_POINT,
+        # Pending capability — see CAPABILITIES / PENDING_CAPABILITIES.
+        "pickup_point": None,
+        "url": _clean(raw.get("openUrl")) or tracking_url(code),
+        "weight": None,
+        "dimensions": None,
+        "history": None,
+        "raw": raw,
+    }

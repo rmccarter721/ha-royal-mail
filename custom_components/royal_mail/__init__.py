@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 import logging
-from typing import Any
+from typing import Any, cast
 
 from homeassistant.config_entries import ConfigEntry, ConfigEntryState
 from homeassistant.const import CONF_EMAIL, CONF_PASSWORD
@@ -12,9 +12,10 @@ from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryAuthFailed, ConfigEntryNotReady
 
 from .api import RoyalMailApiClient, RoyalMailApiError, RoyalMailAuthError
-from .const import CONF_SESSION, DOMAIN, PLATFORMS
+from .const import BACKEND_PARCELSAPP, CONF_BACKEND, CONF_SESSION, DOMAIN, PLATFORMS
 from .contents import ContentsStore
 from .coordinator import RoyalMailCoordinator
+from .parcelsapp import ParcelsAppClient
 from .services import async_setup_services, async_unload_services
 
 _LOGGER = logging.getLogger(__name__)
@@ -24,7 +25,7 @@ _LOGGER = logging.getLogger(__name__)
 class RoyalMailData:
     """Runtime data attached to a Royal Mail config entry."""
 
-    client: RoyalMailApiClient
+    client: RoyalMailApiClient | ParcelsAppClient
     coordinator: RoyalMailCoordinator
     account: dict[str, Any]
 
@@ -34,17 +35,25 @@ type RoyalMailConfigEntry = ConfigEntry[RoyalMailData]
 
 async def async_setup_entry(hass: HomeAssistant, entry: RoyalMailConfigEntry) -> bool:
     """Set up Royal Mail from a config entry."""
-    client = RoyalMailApiClient(
-        entry.data[CONF_EMAIL],
-        entry.data[CONF_PASSWORD],
-        entry.data.get(CONF_SESSION),
-    )
+    backend = entry.data.get(CONF_BACKEND, "account")
+    client: RoyalMailApiClient | ParcelsAppClient
+    if backend == BACKEND_PARCELSAPP:
+        # Temporary workaround backend: no account, no session, no login.
+        client = ParcelsAppClient()
+        account = {"userId": "", "email": entry.title}
+    else:
+        client = RoyalMailApiClient(
+            entry.data[CONF_EMAIL],
+            entry.data[CONF_PASSWORD],
+            entry.data.get(CONF_SESSION),
+        )
 
     try:
         # Resume the saved session where possible: a restart must not burn a
         # fresh login (Royal Mail blocks repeated logins), and a working
         # saved session is enough even while logins are refused.
-        account = await client.async_resume_session()
+        if backend != BACKEND_PARCELSAPP:
+            account = await cast(RoyalMailApiClient, client).async_resume_session()
     except RoyalMailAuthError as err:
         # Credentials rejected — start reauth instead of retrying a password
         # that will never work again.

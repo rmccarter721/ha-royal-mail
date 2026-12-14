@@ -47,6 +47,21 @@ you act in one of these areas:
   "ServicePoint"/"parcel shop"/"locker", for the generic concept; the
   example carrier demonstrates both canonical sensors.
 
+## Temporary aggregator backend (not for the suite)
+
+`parcelsapp.py` is an **additional, code-based backend** selected by
+`CONF_BACKEND=parcelsapp` in the config flow. Royal Mail's own APIs are not
+working reliably (hCaptcha on lookups, bot-walled login), so this backend
+asks ParcelsApp's **keyless MCP tool** (`track_shipment` →
+`get_tracking_result`) to look up tracking codes entered in HA. No RM
+account, no credentials, no captcha. It is a **temporary workaround** with
+third-party data: local use only, never publish it as the suite's Royal Mail
+integration (the suite requires the carrier's own tracking data). The
+anonymous tier allows one live number per rolling hour per IP; results are
+cached locally for an hour, and the coordinator polls every two hours.
+`normalize_parcelsapp_parcel()` maps its seven statuses onto the same
+canonical contract, so all sensors, events and automations are unchanged.
+
 ## Carrier-specific notes
 
 Royal Mail is an **account-based** carrier: the config flow takes an e-mail and

@@ -115,6 +115,14 @@ TRACKING_URL = (
 # data so a restart does not need a new sign-in: Royal Mail blocks repeated
 # logins for up to hours.
 CONF_SESSION = "session"
+
+# Two ways to get parcels. The account backend is the original integration;
+# the aggregator backend is a temporary workaround for Royal Mail's broken
+# public APIs (see README's "Temporary aggregator backend" section).
+BACKEND_ACCOUNT = "account"
+BACKEND_PARCELSAPP = "parcelsapp"
+CONF_BACKEND = "backend"
+CONF_TRACKING_CODES = "tracking_codes"
 CONF_LOGIN_LINK = "login_link"
 
 # Delivered-parcels retention: keep delivered parcels visible for the last N

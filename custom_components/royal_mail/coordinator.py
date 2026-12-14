@@ -9,6 +9,7 @@ from __future__ import annotations
 from datetime import UTC, datetime, timedelta
 import hashlib
 import logging
+from typing import cast
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, callback
@@ -19,8 +20,12 @@ from homeassistant.util import dt as dt_util
 
 from .api import RoyalMailApiClient, RoyalMailApiError, RoyalMailAuthError
 from .const import (
+    BACKEND_ACCOUNT,
+    BACKEND_PARCELSAPP,
+    CONF_BACKEND,
     CONF_INCLUDE_HISTORY,
     CONF_SESSION,
+    CONF_TRACKING_CODES,
     DEFAULT_INCLUDE_HISTORY,
     DOMAIN,
     HOT_INTERVAL_MINUTES,
@@ -32,7 +37,13 @@ from .const import (
     ParcelStatus,
 )
 from .contents import ContentsStore, normalize_code
-from .parcels import apply_delivered_filter, normalize_parcel, sort_parcels_by_ts
+from .parcels import (
+    apply_delivered_filter,
+    normalize_parcel,
+    normalize_parcelsapp_parcel,
+    sort_parcels_by_ts,
+)
+from .parcelsapp import ParcelsAppClient
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -124,7 +135,7 @@ class RoyalMailCoordinator(DataUpdateCoordinator[list[dict]]):
     def __init__(
         self,
         hass: HomeAssistant,
-        client: RoyalMailApiClient,
+        client: RoyalMailApiClient | ParcelsAppClient,
         entry: ConfigEntry,
     ) -> None:
         """Initialise the coordinator."""
@@ -141,6 +152,7 @@ class RoyalMailCoordinator(DataUpdateCoordinator[list[dict]]):
             update_interval=timedelta(minutes=HOT_INTERVAL_MINUTES),
         )
         self._client = client
+        self.backend = entry.data.get(CONF_BACKEND, BACKEND_ACCOUNT)
         self.contents_store = ContentsStore(hass, entry.entry_id)
         # Every code the account lists, delivered ones past the retention filter
         # included: update_contents asks which account a code belongs to.
@@ -221,6 +233,16 @@ class RoyalMailCoordinator(DataUpdateCoordinator[list[dict]]):
             self.config_entry.options.get(CONF_INCLUDE_HISTORY, DEFAULT_INCLUDE_HISTORY)
         )
 
+    def _next_poll(self, now: datetime, tier_minutes: int) -> timedelta:
+        """Next poll interval for this backend.
+
+        The temporary aggregator backend recommends re-submitting active
+        parcels every 2-4 hours; use two, without the account's quiet window.
+        """
+        if self.backend == BACKEND_PARCELSAPP:
+            return timedelta(hours=2)
+        return _next_update_interval(now, tier_minutes, self.config_entry.entry_id)
+
     async def _async_update_data(self) -> list[dict]:
         try:
             return await self._async_poll()
@@ -228,10 +250,8 @@ class RoyalMailCoordinator(DataUpdateCoordinator[list[dict]]):
             # The base class keeps the last interval after a failure, which
             # after an overnight poll is the whole quiet window.
             now = dt_util.now()
-            self.update_interval = _next_update_interval(
-                now,
-                _hottest_tier_minutes(self.data or [], now),
-                self.config_entry.entry_id,
+            self.update_interval = self._next_poll(
+                now, _hottest_tier_minutes(self.data or [], now)
             )
             raise
         finally:
@@ -265,7 +285,15 @@ class RoyalMailCoordinator(DataUpdateCoordinator[list[dict]]):
         429 needs its own handling too, for the Section 3 backoff.
         """
         try:
-            raws = await self._client.async_get_parcels()
+            if self.backend == BACKEND_PARCELSAPP:
+                codes = self.config_entry.options.get(CONF_TRACKING_CODES)
+                if codes is None:
+                    codes = self.config_entry.data.get(CONF_TRACKING_CODES) or []
+                raws = await cast(ParcelsAppClient, self._client).async_get_parcels(
+                    codes
+                )
+            else:
+                raws = await cast(RoyalMailApiClient, self._client).async_get_parcels()
         except RoyalMailAuthError as err:
             raise ConfigEntryAuthFailed("Royal Mail session expired") from err
         except RoyalMailApiError as err:
@@ -281,9 +309,12 @@ class RoyalMailCoordinator(DataUpdateCoordinator[list[dict]]):
         self._consecutive_429 = 0
 
         include_history = self._include_history
-        normalized = [
-            normalize_parcel(raw, include_history=include_history) for raw in raws
-        ]
+        if self.backend == BACKEND_PARCELSAPP:
+            normalized = [normalize_parcelsapp_parcel(raw) for raw in raws]
+        else:
+            normalized = [
+                normalize_parcel(raw, include_history=include_history) for raw in raws
+            ]
         # Taken before the user's text goes on top, so clearing it later can
         # restore what the carrier said.
         self._carrier_contents = {
@@ -325,9 +356,7 @@ class RoyalMailCoordinator(DataUpdateCoordinator[list[dict]]):
 
         now = dt_util.now()
         self._current_tier_minutes = _hottest_tier_minutes(normalized_active, now)
-        self.update_interval = _next_update_interval(
-            now, self._current_tier_minutes, self.config_entry.entry_id
-        )
+        self.update_interval = self._next_poll(now, self._current_tier_minutes)
         return normalized_active
 
     def _fire_change_events(self, parcels: list[dict]) -> None:

@@ -20,14 +20,19 @@ import voluptuous as vol
 
 from .api import RoyalMailApiClient, RoyalMailApiError, RoyalMailAuthError
 from .const import (
+    BACKEND_ACCOUNT,
+    BACKEND_PARCELSAPP,
+    CONF_BACKEND,
     CONF_DELIVERED_FILTER_AMOUNT,
     CONF_DELIVERED_FILTER_TYPE,
     CONF_LOGIN_LINK,
     CONF_SESSION,
+    CONF_TRACKING_CODES,
     DEFAULT_DELIVERED_FILTER_AMOUNT,
     DEFAULT_DELIVERED_FILTER_TYPE,
     DOMAIN,
 )
+from .parcelsapp import parse_codes
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -58,9 +63,17 @@ _PASSWORD_SELECTOR = selector.TextSelector(
 # session without the refused login form.
 _USER_SCHEMA = vol.Schema(
     {
-        vol.Required(CONF_EMAIL): str,
-        vol.Required(CONF_PASSWORD): _PASSWORD_SELECTOR,
+        vol.Optional(CONF_BACKEND, default=BACKEND_ACCOUNT): selector.SelectSelector(
+            selector.SelectSelectorConfig(
+                options=[BACKEND_ACCOUNT, BACKEND_PARCELSAPP],
+                translation_key=CONF_BACKEND,
+                mode=selector.SelectSelectorMode.DROPDOWN,
+            )
+        ),
+        vol.Optional(CONF_EMAIL, default=""): str,
+        vol.Optional(CONF_PASSWORD, default=""): _PASSWORD_SELECTOR,
         vol.Optional(CONF_LOGIN_LINK): str,
+        vol.Optional(CONF_TRACKING_CODES): str,
     }
 )
 
@@ -111,6 +124,27 @@ class RoyalMailConfigFlow(ConfigFlow, domain=DOMAIN):
         errors: dict[str, str] = {}
 
         if user_input is not None:
+            backend = user_input.get(CONF_BACKEND, BACKEND_ACCOUNT)
+            if backend == BACKEND_PARCELSAPP:
+                codes = parse_codes(user_input.get(CONF_TRACKING_CODES))
+                if not codes:
+                    errors["base"] = "invalid_tracking_codes"
+                    return self.async_show_form(
+                        step_id="user", data_schema=_USER_SCHEMA, errors=errors
+                    )
+                await self.async_set_unique_id(f"{BACKEND_PARCELSAPP}-codes")
+                self._abort_if_unique_id_configured()
+                return self.async_create_entry(
+                    title="Royal Mail — tracking codes",
+                    data={
+                        CONF_BACKEND: BACKEND_PARCELSAPP,
+                        CONF_TRACKING_CODES: codes,
+                    },
+                    options={
+                        CONF_DELIVERED_FILTER_TYPE: DEFAULT_DELIVERED_FILTER_TYPE,
+                        CONF_DELIVERED_FILTER_AMOUNT: DEFAULT_DELIVERED_FILTER_AMOUNT,
+                    },
+                )
             email = user_input[CONF_EMAIL]
             login_link = user_input.get(CONF_LOGIN_LINK)
             if login_link:
@@ -206,56 +240,71 @@ class RoyalMailOptionsFlowHandler(OptionsFlowWithReload):
         """Show and handle the single sectioned options form."""
         if user_input is not None:
             delivered = user_input["delivered"]
-            # OptionsFlowWithReload reloads once the new options are saved; a
-            # reload scheduled here would start before that, on the old ones.
-            return self.async_create_entry(
-                title="",
-                data={
-                    CONF_DELIVERED_FILTER_TYPE: delivered[CONF_DELIVERED_FILTER_TYPE],
-                    CONF_DELIVERED_FILTER_AMOUNT: int(
-                        delivered[CONF_DELIVERED_FILTER_AMOUNT]
-                    ),
-                },
-            )
-
-        current = self.config_entry.options
-        schema = vol.Schema(
-            {
-                vol.Required("delivered"): section(
-                    vol.Schema(
-                        {
-                            vol.Required(
-                                CONF_DELIVERED_FILTER_TYPE,
-                                default=current.get(
-                                    CONF_DELIVERED_FILTER_TYPE,
-                                    DEFAULT_DELIVERED_FILTER_TYPE,
-                                ),
-                            ): selector.SelectSelector(
-                                selector.SelectSelectorConfig(
-                                    options=["days", "parcels"],
-                                    translation_key=CONF_DELIVERED_FILTER_TYPE,
-                                    mode=selector.SelectSelectorMode.LIST,
-                                )
-                            ),
-                            vol.Required(
-                                CONF_DELIVERED_FILTER_AMOUNT,
-                                default=current.get(
-                                    CONF_DELIVERED_FILTER_AMOUNT,
-                                    DEFAULT_DELIVERED_FILTER_AMOUNT,
-                                ),
-                            ): selector.NumberSelector(
-                                selector.NumberSelectorConfig(
-                                    min=1,
-                                    max=365,
-                                    step=1,
-                                    mode=selector.NumberSelectorMode.BOX,
-                                )
-                            ),
-                        }
-                    ),
-                    {"collapsed": False},
+            data: dict[str, Any] = {
+                CONF_DELIVERED_FILTER_TYPE: delivered[CONF_DELIVERED_FILTER_TYPE],
+                CONF_DELIVERED_FILTER_AMOUNT: int(
+                    delivered[CONF_DELIVERED_FILTER_AMOUNT]
                 ),
             }
+            if self.config_entry.data.get(CONF_BACKEND) == BACKEND_PARCELSAPP:
+                data[CONF_TRACKING_CODES] = parse_codes(
+                    (user_input.get("parcels") or {}).get(CONF_TRACKING_CODES)
+                )
+            return self.async_create_entry(title="", data=data)
+            # OptionsFlowWithReload reloads once the new options are saved.
+
+        current = self.config_entry.options
+        sections: dict[Any, Any] = {}
+        if self.config_entry.data.get(CONF_BACKEND) == BACKEND_PARCELSAPP:
+            stored = (
+                current.get(CONF_TRACKING_CODES)
+                or self.config_entry.data.get(CONF_TRACKING_CODES)
+                or []
+            )
+            sections[vol.Required("parcels")] = section(
+                vol.Schema(
+                    {
+                        vol.Required(
+                            CONF_TRACKING_CODES, default=", ".join(stored)
+                        ): str,
+                    }
+                ),
+                {"collapsed": False},
+            )
+        sections[vol.Required("delivered")] = section(
+            vol.Schema(
+                {
+                    vol.Required(
+                        CONF_DELIVERED_FILTER_TYPE,
+                        default=current.get(
+                            CONF_DELIVERED_FILTER_TYPE,
+                            DEFAULT_DELIVERED_FILTER_TYPE,
+                        ),
+                    ): selector.SelectSelector(
+                        selector.SelectSelectorConfig(
+                            options=["days", "parcels"],
+                            translation_key=CONF_DELIVERED_FILTER_TYPE,
+                            mode=selector.SelectSelectorMode.LIST,
+                        )
+                    ),
+                    vol.Required(
+                        CONF_DELIVERED_FILTER_AMOUNT,
+                        default=current.get(
+                            CONF_DELIVERED_FILTER_AMOUNT,
+                            DEFAULT_DELIVERED_FILTER_AMOUNT,
+                        ),
+                    ): selector.NumberSelector(
+                        selector.NumberSelectorConfig(
+                            min=1,
+                            max=365,
+                            step=1,
+                            mode=selector.NumberSelectorMode.BOX,
+                        )
+                    ),
+                }
+            ),
+            {"collapsed": False},
         )
+        schema = vol.Schema(sections)
 
         return self.async_show_form(step_id="init", data_schema=schema)

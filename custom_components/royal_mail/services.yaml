@@ -15,3 +15,32 @@ update_contents:
       selector:
         config_entry:
           integration: royal_mail
+track_parcel:
+  name: Track parcel
+  description: Add a tracking code to a Royal Mail tracking-code entry (temporary aggregator backend).
+  fields:
+    tracking_code:
+      required: true
+      example: "QP549031829GB"
+      selector:
+        text:
+    config_entry_id:
+      required: false
+      selector:
+        config_entry:
+          integration: royal_mail
+
+untrack_parcel:
+  name: Untrack parcel
+  description: Remove a tracking code from a Royal Mail tracking-code entry.
+  fields:
+    tracking_code:
+      required: true
+      example: "QP549031829GB"
+      selector:
+        text:
+    config_entry_id:
+      required: false
+      selector:
+        config_entry:
+          integration: royal_mail

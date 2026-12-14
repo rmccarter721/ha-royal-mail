@@ -1,3 +1,12 @@
+> **Temporary aggregator backend:** Royal Mail's own APIs are currently not
+> working as expected (its tracking lookup is hCaptcha-gated and its sign-in
+> POSTs are refused by bot protection). The `parcelsapp` setup mode below is a
+> **temporary workaround** that looks up tracking codes through a third-party
+> aggregator, with **no Royal Mail account, no captcha and no registration**
+> (free keyless tier: one live code per hour per IP). It is not the carrier's
+> own data and is not intended for the ha-parcel-integrations suite; switch
+> back to `account` mode once Royal Mail's APIs work again.
+
 # Royal Mail Parcel Tracker
 
 <!-- ha-marketplace:exclude-start -->
@@ -74,6 +83,10 @@ Copy `custom_components/royal_mail` into your `config/custom_components/` folder
 [![Open your Home Assistant instance and start setting up a new integration.](https://my.home-assistant.io/badges/config_flow_start.svg)](https://my.home-assistant.io/redirect/config_flow_start/?domain=royal_mail)
 
 Add the integration via **Settings → Devices & Services → Add Integration → Royal Mail** and sign in with your Royal Mail account email and password.
+
+**Setup method** offers two modes:
+- `account` (default) — the original integration: sign in and read the account's tracked items
+- `parcelsapp` — the temporary workaround: enter tracking codes separated by commas; the integration checks them periodically through ParcelsApp's keyless MCP tool. Add more later with the **Configure** dialog or the `royal_mail.track_parcel` service; remove them with `royal_mail.untrack_parcel`.
 
 If Royal Mail's bot protection refuses sign-ins from your connection (the form reports a refusal), use the **one-time login link** instead: request a "forgotten password" email on royalmail.com, copy the link from that email **without opening it**, and paste it into the *One-time login link* field. Opening the link in your browser would use it up — Home Assistant needs to follow it itself. Royal Mail's reset flow asks you to set a new password, so **the password you enter in this form becomes your Royal Mail password**. The session is saved, so restarts don't repeat this. When the saved session eventually expires, sign in normally again or paste a fresh link.
 

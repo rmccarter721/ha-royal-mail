@@ -195,3 +195,23 @@ async def test_track_parcel_accepts_a_contents_note(hass):
 
     store = entry.runtime_data.coordinator.contents_store
     assert store.get(CODE) == "Running shoes"
+
+
+async def test_an_archived_parcel_does_not_take_a_rotation_turn(hass):
+    """A collected months ago parcel reports 'archive' (not delivered), and
+    must not spend the hourly lookup on itself."""
+    entry = _entry(["OLD", "LIVE"])
+    entry.add_to_hass(hass)
+
+    old = {"trackingNumber": "OLD", "status": "archive", "events": []}
+    live = {"trackingNumber": "LIVE", "status": "transit", "events": []}
+
+    with patch(
+        "custom_components.royal_mail.parcelsapp.ParcelsAppClient.async_get_parcels",
+        new=AsyncMock(return_value=[old, live]),
+    ):
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+
+    coordinator = entry.runtime_data.coordinator
+    assert coordinator._refresh_code(["OLD", "LIVE"]) == "LIVE"

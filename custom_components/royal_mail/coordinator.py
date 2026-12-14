@@ -61,6 +61,21 @@ BACKOFF_BASE_SECONDS = 60
 BACKOFF_CAP_SECONDS = 3600
 
 
+def _is_finished(parcel: dict | None) -> bool:
+    """Whether a parcel will not change again, so it needs no live lookup.
+
+    The canonical status alone is not enough: the lookup service reports an
+    old parcel as ``archive`` while the canonical mapping can only say
+    ``unknown``. Check the carrier's own status too.
+    """
+    if not parcel:
+        return False
+    if parcel.get("status") in FINAL_STATUSES:
+        return True
+    raw_status = str((parcel.get("raw") or {}).get("status") or "").casefold()
+    return raw_status in FINAL_STATUSES
+
+
 def _stagger_minutes(entry_id: str) -> int:
     """Deterministic per-install offset, stable across restarts."""
     digest = hashlib.sha256(entry_id.encode()).hexdigest()
@@ -254,11 +269,11 @@ class RoyalMailCoordinator(DataUpdateCoordinator[list[dict]]):
             return None
         last_checked = self.config_entry.data.get(CONF_LAST_CHECKED) or {}
         known = {
-            parcel["barcode"]: parcel["status"]
+            parcel["barcode"]: parcel
             for parcel in [*(self.data or []), *self.delivered]
             if parcel.get("barcode")
         }
-        active = [code for code in codes if known.get(code) not in FINAL_STATUSES]
+        active = [code for code in codes if not _is_finished(known.get(code))]
         pool = active or codes
         return min(pool, key=lambda code: float(last_checked.get(code) or 0))
 
